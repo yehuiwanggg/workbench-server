@@ -1,0 +1,365 @@
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
+import { and, eq } from 'drizzle-orm'
+import { importJWK } from 'jose'
+import { randomInt } from 'node:crypto'
+import { z } from 'zod'
+import { pairings, workbenches, devices, grants } from '../db/schema.js'
+import { ApiError, errors } from '../errors.js'
+import { newId, sha256, constantTimeEqualHex } from '../ids.js'
+import { writeAudit } from '../audit.js'
+
+const deviceJwkSchema = z.object({
+  kty: z.literal('EC'),
+  crv: z.literal('P-256'),
+  x: z.string().min(1),
+  y: z.string().min(1),
+})
+
+const DEFAULT_SCOPES = [
+  'sessions:read',
+  'sessions:write',
+  'models:read',
+  'models:write',
+  'permissions:read',
+  'permissions:write',
+  'attention:read',
+  'attention:decide',
+  'workbench:read',
+]
+
+function pairingCodeHash(pairingId: string, code: string): string {
+  return sha256(`${pairingId}:${code}`)
+}
+
+async function assertWorkbenchSecret(
+  app: Parameters<FastifyPluginAsyncZod>[0],
+  workbenchId: string,
+  secret: string | undefined,
+) {
+  if (!secret) throw errors.unauthorized('缺少工作台凭据')
+  const rows = await app.db.select().from(workbenches).where(eq(workbenches.id, workbenchId)).limit(1)
+  const workbench = rows[0]
+  if (!workbench || !constantTimeEqualHex(sha256(secret), workbench.secretHash)) {
+    throw errors.unauthorized('工作台凭据无效')
+  }
+  return workbench
+}
+
+export const pairingRoutes: FastifyPluginAsyncZod = async (app) => {
+  app.post(
+    '/workbenches/:id/pairings',
+    {
+      schema: {
+        tags: ['pairing'],
+        summary: '桌面创建配对会话（生成 6 位一次性码）',
+        params: z.object({ id: z.string() }),
+        response: {
+          201: z.object({
+            pairingId: z.string(),
+            code: z.string(),
+            expiresAt: z.string(),
+          }),
+        },
+      },
+    },
+    async (request, reply) => {
+      const secret = request.headers['x-workbench-secret']
+      const workbench = await assertWorkbenchSecret(
+        app,
+        request.params.id,
+        Array.isArray(secret) ? secret[0] : secret,
+      )
+      const pairingId = newId('pair')
+      const code = String(randomInt(100_000, 1_000_000))
+      const expiresAt = new Date(Date.now() + app.appConfig.pairingCodeTtlSeconds * 1000)
+      await app.db.insert(pairings).values({
+        id: pairingId,
+        workbenchId: workbench.id,
+        userId: workbench.userId,
+        codeHash: pairingCodeHash(pairingId, code),
+        status: 'pending',
+        expiresAt,
+      })
+      reply.code(201)
+      return { pairingId, code, expiresAt: expiresAt.toISOString() }
+    },
+  )
+
+  app.get(
+    '/workbenches/:id/pairings/:pairingId',
+    {
+      schema: {
+        tags: ['pairing'],
+        summary: '桌面轮询配对状态',
+        params: z.object({ id: z.string(), pairingId: z.string() }),
+        response: {
+          200: z.object({
+            status: z.enum(['pending', 'confirmed', 'expired']),
+            deviceId: z.string().nullable(),
+            deviceName: z.string().nullable(),
+            confirmedAt: z.string().nullable(),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const secret = request.headers['x-workbench-secret']
+      await assertWorkbenchSecret(app, request.params.id, Array.isArray(secret) ? secret[0] : secret)
+      const rows = await app.db
+        .select()
+        .from(pairings)
+        .where(
+          and(eq(pairings.id, request.params.pairingId), eq(pairings.workbenchId, request.params.id)),
+        )
+        .limit(1)
+      const pairing = rows[0]
+      if (!pairing) throw errors.notFound('配对会话不存在')
+      const expired = pairing.status === 'pending' && pairing.expiresAt.getTime() <= Date.now()
+      if (expired) {
+        await app.db.update(pairings).set({ status: 'expired' }).where(eq(pairings.id, pairing.id))
+      }
+      let deviceName: string | null = null
+      if (pairing.deviceId) {
+        const deviceRows = await app.db.select().from(devices).where(eq(devices.id, pairing.deviceId)).limit(1)
+        deviceName = deviceRows[0]?.name ?? null
+      }
+      return {
+        status: (expired ? 'expired' : pairing.status) as 'pending' | 'confirmed' | 'expired',
+        deviceId: pairing.deviceId,
+        deviceName,
+        confirmedAt: pairing.confirmedAt?.toISOString() ?? null,
+      }
+    },
+  )
+
+  app.post(
+    '/pair/confirm',
+    {
+      preHandler: [app.requireAuth],
+      schema: {
+        tags: ['pairing'],
+        summary: '手机确认配对，换取 pairingGrant',
+        body: z.object({
+          pairingId: z.string().min(1),
+          code: z.string().regex(/^\d{6}$/, '配对码为 6 位数字'),
+          deviceName: z.string().trim().min(1).max(32),
+          devicePublicKey: deviceJwkSchema,
+        }),
+        response: {
+          200: z.object({
+            pairingGrant: z.string(),
+            grantExpiresIn: z.number(),
+            workbench: z.object({ id: z.string(), name: z.string() }),
+            device: z.object({ id: z.string(), name: z.string() }),
+            scopes: z.array(z.string()),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const userId = request.auth!.userId
+      const { pairingId, code, deviceName, devicePublicKey } = request.body
+      try {
+        await importJWK(devicePublicKey, 'ES256')
+      } catch {
+        throw errors.invalidRequest('设备公钥格式不正确')
+      }
+
+      const rows = await app.db.select().from(pairings).where(eq(pairings.id, pairingId)).limit(1)
+      const pairing = rows[0]
+      if (!pairing || pairing.userId !== userId) throw errors.notFound('配对会话不存在')
+      if (pairing.status === 'confirmed') throw errors.conflict('pair_already_used', '配对码已被使用')
+      if (pairing.status !== 'pending' || pairing.expiresAt.getTime() <= Date.now()) {
+        await app.db.update(pairings).set({ status: 'expired' }).where(eq(pairings.id, pairing.id))
+        throw new ApiError('pair_expired', 410, '配对码已过期，请在工作台重新生成', { retryable: true })
+      }
+      if (pairing.lockedUntil && pairing.lockedUntil.getTime() > Date.now()) {
+        throw errors.tooMany('pair_locked', '配对码错误次数过多，请稍后再试')
+      }
+
+      const expected = pairingCodeHash(pairing.id, code)
+      if (!constantTimeEqualHex(expected, pairing.codeHash)) {
+        const attempts = pairing.attempts + 1
+        const locked = attempts >= 5
+        await app.db
+          .update(pairings)
+          .set({
+            attempts: locked ? 0 : attempts,
+            lockedUntil: locked ? new Date(Date.now() + 5 * 60_000) : null,
+          })
+          .where(eq(pairings.id, pairing.id))
+        await writeAudit(app.db, {
+          actorId: userId,
+          action: locked ? 'pairing.locked' : 'pairing.code_invalid',
+          targetType: 'pairing',
+          targetId: pairing.id,
+          meta: { attempts },
+        })
+        throw errors.invalidRequest('配对码不正确')
+      }
+
+      const publicKeyJson = JSON.stringify(devicePublicKey)
+      const existingDevices = await app.db
+        .select()
+        .from(devices)
+        .where(and(eq(devices.userId, userId), eq(devices.publicKey, publicKeyJson)))
+        .limit(1)
+      let deviceId = existingDevices[0]?.id
+      if (deviceId) {
+        await app.db
+          .update(devices)
+          .set({ name: deviceName, revokedAt: null, lastSeenAt: new Date() })
+          .where(eq(devices.id, deviceId))
+      } else {
+        deviceId = newId('dev')
+        await app.db.insert(devices).values({
+          id: deviceId,
+          userId,
+          name: deviceName,
+          publicKey: publicKeyJson,
+          lastSeenAt: new Date(),
+        })
+      }
+
+      // 同一设备重复配对同一工作台时复用授权，避免出现两条重复记录
+      const grantRows = await app.db
+        .select()
+        .from(grants)
+        .where(and(eq(grants.deviceId, deviceId), eq(grants.workbenchId, pairing.workbenchId)))
+        .limit(1)
+      if (grantRows[0]) {
+        await app.db
+          .update(grants)
+          .set({ scopes: DEFAULT_SCOPES, revokedAt: null })
+          .where(eq(grants.id, grantRows[0].id))
+      } else {
+        await app.db.insert(grants).values({
+          id: newId('grant'),
+          deviceId,
+          workbenchId: pairing.workbenchId,
+          scopes: DEFAULT_SCOPES,
+        })
+      }
+
+      const workbenchRows = await app.db
+        .select()
+        .from(workbenches)
+        .where(eq(workbenches.id, pairing.workbenchId))
+        .limit(1)
+      const workbench = workbenchRows[0]
+      if (!workbench) throw errors.notFound('工作台不存在')
+
+      const pairingGrant = await app.signing.signPairingGrant({
+        issuer: app.appConfig.issuer,
+        audience: pairing.workbenchId,
+        subject: deviceId,
+        pairId: pairing.id,
+        devicePublicKey: publicKeyJson,
+        ttlSeconds: app.appConfig.pairingGrantTtlSeconds,
+      })
+
+      await app.db
+        .update(pairings)
+        .set({ status: 'confirmed', deviceId, confirmedAt: new Date() })
+        .where(eq(pairings.id, pairing.id))
+      await writeAudit(app.db, {
+        actorId: userId,
+        action: 'pairing.confirm',
+        targetType: 'workbench',
+        targetId: pairing.workbenchId,
+        meta: { deviceId, pairingId: pairing.id },
+      })
+
+      return {
+        pairingGrant,
+        grantExpiresIn: app.appConfig.pairingGrantTtlSeconds,
+        workbench: { id: workbench.id, name: workbench.name },
+        device: { id: deviceId, name: deviceName },
+        scopes: DEFAULT_SCOPES,
+      }
+    },
+  )
+
+  app.get(
+    '/devices',
+    {
+      preHandler: [app.requireAuth],
+      schema: {
+        tags: ['devices'],
+        summary: '我的设备列表（含授权工作台）',
+        response: {
+          200: z.object({
+            devices: z.array(
+              z.object({
+                id: z.string(),
+                name: z.string(),
+                revoked: z.boolean(),
+                lastSeenAt: z.string().nullable(),
+                createdAt: z.string(),
+                workbenches: z.array(z.object({ id: z.string(), name: z.string(), scopes: z.array(z.string()) })),
+              }),
+            ),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const userId = request.auth!.userId
+      const deviceRows = await app.db.select().from(devices).where(eq(devices.userId, userId))
+      const grantRows = await app.db.select().from(grants)
+      const workbenchRows = await app.db.select().from(workbenches)
+      const wbName = new Map(workbenchRows.map((row) => [row.id, row.name]))
+      const byDevice = new Map<string, { id: string; name: string; scopes: string[] }[]>()
+      for (const grant of grantRows) {
+        if (grant.revokedAt) continue
+        const list = byDevice.get(grant.deviceId) ?? []
+        list.push({ id: grant.workbenchId, name: wbName.get(grant.workbenchId) ?? grant.workbenchId, scopes: grant.scopes })
+        byDevice.set(grant.deviceId, list)
+      }
+      return {
+        devices: deviceRows
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+          .map((device) => ({
+            id: device.id,
+            name: device.name,
+            revoked: Boolean(device.revokedAt),
+            lastSeenAt: device.lastSeenAt?.toISOString() ?? null,
+            createdAt: device.createdAt.toISOString(),
+            workbenches: byDevice.get(device.id) ?? [],
+          })),
+      }
+    },
+  )
+
+  app.delete(
+    '/devices/:id',
+    {
+      preHandler: [app.requireAuth],
+      schema: {
+        tags: ['devices'],
+        summary: '吊销设备（断开该设备全部工作台授权）',
+        params: z.object({ id: z.string() }),
+        response: { 204: z.null() },
+      },
+    },
+    async (request, reply) => {
+      const userId = request.auth!.userId
+      const rows = await app.db
+        .select()
+        .from(devices)
+        .where(and(eq(devices.id, request.params.id), eq(devices.userId, userId)))
+        .limit(1)
+      if (!rows[0]) throw errors.notFound('设备不存在')
+      await app.db.update(devices).set({ revokedAt: new Date() }).where(eq(devices.id, request.params.id))
+      await app.db.update(grants).set({ revokedAt: new Date() }).where(eq(grants.deviceId, request.params.id))
+      await writeAudit(app.db, {
+        actorId: userId,
+        action: 'device.revoke',
+        targetType: 'device',
+        targetId: request.params.id,
+      })
+      reply.code(204)
+      return null
+    },
+  )
+}

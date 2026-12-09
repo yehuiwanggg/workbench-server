@@ -1,0 +1,17 @@
+{
+  "name": "workbench-server",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "corepack pnpm --filter @workbench/control-plane dev",
+    "build": "corepack pnpm -r build",
+    "typecheck": "corepack pnpm -r typecheck",
+    "test": "corepack pnpm -r test",
+    "openapi": "corepack pnpm --filter @workbench/control-plane openapi",
+    "smoke": "corepack pnpm --filter @workbench/control-plane smoke"
+  }
+}

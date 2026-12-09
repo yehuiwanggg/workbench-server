@@ -1,0 +1,161 @@
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify'
+import swagger from '@fastify/swagger'
+import rateLimit from '@fastify/rate-limit'
+import {
+  jsonSchemaTransform,
+  serializerCompiler,
+  validatorCompiler,
+  hasZodFastifySchemaValidationErrors,
+  type ZodTypeProvider,
+} from 'fastify-type-provider-zod'
+import { loadConfig, type AppConfig } from './config.js'
+import { createDatabase, migrate, type DbHandle } from './db/index.js'
+import { loadOrCreateSigningKey } from './signing.js'
+import { verifyAccessToken } from './auth/tokens.js'
+import { ApiError, errors } from './errors.js'
+import { authRoutes } from './routes/auth.js'
+import { workbenchRoutes } from './routes/workbenches.js'
+import { pairingRoutes } from './routes/pairing.js'
+import './types.js'
+
+export type BuiltApp = {
+  app: FastifyInstance
+  handle: DbHandle
+  config: AppConfig
+  close: () => Promise<void>
+}
+
+export async function buildApp(options: {
+  config?: AppConfig
+  logger?: boolean | { level: string }
+} = {}): Promise<BuiltApp> {
+  const config = options.config ?? loadConfig()
+  const handle = await createDatabase({ databaseUrl: config.databaseUrl, dataDir: config.dataDir })
+  await migrate(handle)
+  const signing = await loadOrCreateSigningKey(handle.db)
+
+  const app = Fastify({
+    logger: options.logger ?? false,
+    bodyLimit: 1024 * 1024,
+    trustProxy: true,
+  }).withTypeProvider<ZodTypeProvider>()
+
+  app.setValidatorCompiler(validatorCompiler)
+  app.setSerializerCompiler(serializerCompiler)
+
+  app.decorate('db', handle.db)
+  app.decorate('appConfig', config)
+  app.decorate('signing', signing)
+  app.decorateRequest('auth', null)
+
+  const requireAuth = async (request: FastifyRequest, _reply: FastifyReply): Promise<void> => {
+    const header = request.headers.authorization
+    if (!header?.startsWith('Bearer ')) throw errors.unauthorized('请先登录')
+    request.auth = await verifyAccessToken(header.slice('Bearer '.length), {
+      secret: config.accessSecret,
+      issuer: config.issuer,
+    })
+  }
+  app.decorate('requireAuth', requireAuth)
+
+  if (config.rateLimitMax > 0) {
+    await app.register(rateLimit, {
+      max: config.rateLimitMax,
+      timeWindow: '1 minute',
+      errorResponseBuilder: (request) => ({
+        statusCode: 429,
+        error: {
+          code: 'rate_limited',
+          message: '请求过于频繁，请稍后再试',
+          retryable: true,
+          requestId: request.id,
+        },
+      }),
+    })
+  }
+
+  await app.register(swagger, {
+    openapi: {
+      openapi: '3.1.0',
+      info: {
+        title: 'Workbench Control Plane API',
+        description: '手机远程控制面：账号、工作台注册、配对与设备管理。',
+        version: '0.1.0',
+      },
+      servers: [{ url: config.publicUrl }],
+      components: {
+        securitySchemes: {
+          bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+        },
+      },
+    },
+    transform: jsonSchemaTransform,
+  })
+
+  app.setErrorHandler((error, request, reply) => {
+    if (hasZodFastifySchemaValidationErrors(error)) {
+      const apiError = errors.invalidRequest(
+        '请求参数不合法',
+        error.validation.map((item) => {
+          const issue = item.params.issue as { path?: unknown; message?: string } | undefined
+          return { path: issue?.path, message: issue?.message ?? item.message }
+        }),
+      )
+      return reply.code(apiError.statusCode).send(toErrorBody(apiError, request.id))
+    }
+    if (error instanceof ApiError) {
+      return reply.code(error.statusCode).send(toErrorBody(error, request.id))
+    }
+    if ((error as { statusCode?: number }).statusCode === 429) {
+      return reply.code(429).send({
+        error: { code: 'rate_limited', message: '请求过于频繁，请稍后再试', retryable: true, requestId: request.id },
+      })
+    }
+    request.log.error({ err: error }, 'unhandled error')
+    const apiError = errors.internal()
+    return reply.code(500).send(toErrorBody(apiError, request.id))
+  })
+
+  app.setNotFoundHandler((request, reply) =>
+    reply.code(404).send({
+      error: { code: 'not_found', message: '接口不存在', retryable: false, requestId: request.id },
+    }),
+  )
+
+  app.get('/health', async () => ({
+    ok: true,
+    service: 'workbench-control-plane',
+    version: '0.1.0',
+    serverTime: new Date().toISOString(),
+  }))
+
+  await app.register(authRoutes, { prefix: '/cp/v1' })
+  await app.register(workbenchRoutes, { prefix: '/cp/v1' })
+  await app.register(pairingRoutes, { prefix: '/cp/v1' })
+
+  app.get('/openapi.json', async () => app.swagger())
+
+  await app.ready()
+
+  return {
+    app,
+    handle,
+    config,
+    close: async () => {
+      await app.close()
+      await handle.close()
+    },
+  }
+}
+
+function toErrorBody(error: ApiError, requestId: string) {
+  return {
+    error: {
+      code: error.code,
+      message: error.message,
+      retryable: error.retryable,
+      requestId,
+      ...(error.details === undefined ? {} : { details: error.details }),
+    },
+  }
+}

@@ -1,0 +1,188 @@
+import {
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  index,
+} from 'drizzle-orm/pg-core'
+
+/**
+ * 账号属于当前控制面实例。用户名统一小写，避免大小写导致重复账号。
+ * 首个注册账号写 instance_role=admin，之后默认 member。
+ */
+export const users = pgTable(
+  'users',
+  {
+    id: text('id').primaryKey(),
+    username: text('username').notNull(),
+    passwordHash: text('password_hash').notNull(),
+    displayName: text('display_name').notNull(),
+    email: text('email'),
+    phone: text('phone'),
+    instanceRole: text('instance_role').notNull().default('member'),
+    status: text('status').notNull().default('active'),
+    failedLoginAttempts: integer('failed_login_attempts').notNull().default(0),
+    lockedUntil: timestamp('locked_until', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('users_username_uq').on(table.username),
+    uniqueIndex('users_email_uq').on(table.email),
+    uniqueIndex('users_phone_uq').on(table.phone),
+  ],
+)
+
+/** 个人空间也落 orgs，保证 P2 团队/公司不需要换 owner 模型。 */
+export const orgs = pgTable('orgs', {
+  id: text('id').primaryKey(),
+  type: text('type').notNull(),
+  name: text('name').notNull(),
+  parentId: text('parent_id'),
+  ownerId: text('owner_id').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const memberships = pgTable(
+  'memberships',
+  {
+    userId: text('user_id').notNull(),
+    orgId: text('org_id').notNull(),
+    role: text('role').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.orgId] })],
+)
+
+export const workbenches = pgTable(
+  'workbenches',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    name: text('name').notNull(),
+    publicKey: text('public_key').notNull(),
+    secretHash: text('secret_hash').notNull(),
+    version: text('version'),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('workbenches_user_idx').on(table.userId)],
+)
+
+export const devices = pgTable(
+  'devices',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    name: text('name').notNull(),
+    publicKey: text('public_key').notNull(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('devices_user_idx').on(table.userId)],
+)
+
+export const grants = pgTable(
+  'grants',
+  {
+    id: text('id').primaryKey(),
+    deviceId: text('device_id').notNull(),
+    workbenchId: text('workbench_id').notNull(),
+    scopes: jsonb('scopes').$type<string[]>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('grants_workbench_idx').on(table.workbenchId),
+    uniqueIndex('grants_device_workbench_uq').on(table.deviceId, table.workbenchId),
+  ],
+)
+
+export const refreshTokens = pgTable(
+  'refresh_tokens',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    deviceLabel: text('device_label'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('refresh_tokens_hash_uq').on(table.tokenHash),
+    index('refresh_tokens_user_idx').on(table.userId),
+  ],
+)
+
+/**
+ * 配对码只存哈希，且和 pairId 一起参与哈希：同一个 6 位码在不同配对会话之间不可复用。
+ * attempts/locked_until 实现“连续错 5 次锁 5 分钟”。
+ */
+export const pairings = pgTable(
+  'pairings',
+  {
+    id: text('id').primaryKey(),
+    workbenchId: text('workbench_id').notNull(),
+    userId: text('user_id').notNull(),
+    codeHash: text('code_hash').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    status: text('status').notNull().default('pending'),
+    lockedUntil: timestamp('locked_until', { withTimezone: true }),
+    deviceId: text('device_id'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+  },
+  (table) => [index('pairings_workbench_idx').on(table.workbenchId)],
+)
+
+export const settings = pgTable('settings', {
+  key: text('key').primaryKey(),
+  value: jsonb('value').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const auditLogs = pgTable(
+  'audit_logs',
+  {
+    id: text('id').primaryKey(),
+    actorId: text('actor_id'),
+    orgId: text('org_id'),
+    action: text('action').notNull(),
+    targetType: text('target_type'),
+    targetId: text('target_id'),
+    meta: jsonb('meta'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('audit_logs_created_idx').on(table.createdAt)],
+)
+
+export const projects = pgTable('projects', {
+  id: text('id').primaryKey(),
+  ownerOrgId: text('owner_org_id').notNull(),
+  name: text('name').notNull(),
+  gitUrl: text('git_url').notNull(),
+  defaultBranch: text('default_branch').notNull().default('main'),
+  visibility: text('visibility').notNull().default('private'),
+  createdBy: text('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  archivedAt: timestamp('archived_at', { withTimezone: true }),
+})
+
+export const projectShares = pgTable('project_shares', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull(),
+  granteeType: text('grantee_type').notNull(),
+  granteeId: text('grantee_id').notNull(),
+  role: text('role').notNull(),
+  createdBy: text('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export type UserRow = typeof users.$inferSelect
+export type WorkbenchRow = typeof workbenches.$inferSelect
+export type DeviceRow = typeof devices.$inferSelect

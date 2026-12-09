@@ -1,0 +1,324 @@
+import { describe, expect, it } from 'vitest'
+import type { FastifyInstance } from 'fastify'
+import { generateKeyPair, exportJWK } from 'jose'
+import { randomBytes } from 'node:crypto'
+import { buildApp, type BuiltApp } from '../src/app.js'
+import { loadConfig } from '../src/config.js'
+
+const config = {
+  ...loadConfig({
+    CP_ACCESS_SECRET: 'test-secret-test-secret-test-secret',
+    CP_RATE_LIMIT_MAX: '0',
+    CP_PUBLIC_URL: 'http://127.0.0.1:8790',
+  } as NodeJS.ProcessEnv),
+  // 测试用内存 PGlite：每个用例独立，不共享磁盘文件
+  dataDir: '',
+}
+
+type Session = {
+  accessToken: string
+  refreshToken: string
+  user: { id: string; username: string; personalOrgId: string | null }
+}
+
+async function createClient() {
+  const built: BuiltApp = await buildApp({ config })
+  const client = {
+    built,
+    app: built.app as FastifyInstance,
+    async register(username: string): Promise<Session> {
+      const response = await built.app.inject({
+        method: 'POST',
+        url: '/cp/v1/auth/register',
+        payload: { username, password: 'password-123', deviceLabel: 'test' },
+      })
+      expect(response.statusCode).toBe(201)
+      const body = response.json()
+      return { accessToken: body.accessToken, refreshToken: body.refreshToken, user: body.user }
+    },
+    auth(token: string) {
+      return { authorization: `Bearer ${token}` }
+    },
+  }
+  return client
+}
+
+async function workbenchKeys() {
+  const { publicKey } = await generateKeyPair('ES256', { extractable: true })
+  return { publicKey: await exportJWK(publicKey), secret: randomBytes(32).toString('base64url') }
+}
+
+describe('control plane', () => {
+  it('健康检查与 OpenAPI 文档可用', async () => {
+    const { built } = await createClient()
+    try {
+      const health = await built.app.inject({ method: 'GET', url: '/health' })
+      expect(health.statusCode).toBe(200)
+      expect(health.json().ok).toBe(true)
+
+      const docs = await built.app.inject({ method: 'GET', url: '/openapi.json' })
+      expect(docs.statusCode).toBe(200)
+      const spec = docs.json()
+      expect(spec.openapi).toBe('3.1.0')
+      expect(Object.keys(spec.paths)).toEqual(
+        expect.arrayContaining(['/cp/v1/auth/register', '/cp/v1/pair/confirm']),
+      )
+    } finally {
+      await built.close()
+    }
+  })
+
+  it('注册即登录：首个账号是 admin，并自动建个人空间', async () => {
+    const client = await createClient()
+    try {
+      const session = await client.register('alice')
+      expect(session.user.personalOrgId).toBeTruthy()
+      const me = await client.app.inject({
+        method: 'GET',
+        url: '/cp/v1/me',
+        headers: client.auth(session.accessToken),
+      })
+      expect(me.statusCode).toBe(200)
+      expect(me.json().user.instanceRole).toBe('admin')
+      expect(me.json().user.username).toBe('alice')
+
+      const duplicate = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/auth/register',
+        payload: { username: 'ALICE', password: 'password-123' },
+      })
+      expect(duplicate.statusCode).toBe(409)
+      expect(duplicate.json().error.code).toBe('username_taken')
+    } finally {
+      await client.built.close()
+    }
+  })
+
+  it('登录失败 5 次锁定 5 分钟', async () => {
+    const client = await createClient()
+    try {
+      await client.register('bob')
+      for (let i = 0; i < 5; i += 1) {
+        const response = await client.app.inject({
+          method: 'POST',
+          url: '/cp/v1/auth/login',
+          payload: { username: 'bob', password: 'wrong-password' },
+        })
+        expect(response.statusCode).toBe(401)
+      }
+      const locked = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/auth/login',
+        payload: { username: 'bob', password: 'password-123' },
+      })
+      expect(locked.statusCode).toBe(429)
+      expect(locked.json().error.code).toBe('account_locked')
+    } finally {
+      await client.built.close()
+    }
+  })
+
+  it('刷新令牌一次性轮换，旧令牌立即失效', async () => {
+    const client = await createClient()
+    try {
+      const session = await client.register('carol')
+      const first = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/auth/refresh',
+        payload: { refreshToken: session.refreshToken },
+      })
+      expect(first.statusCode).toBe(200)
+      const rotated = first.json()
+      expect(rotated.refreshToken).not.toBe(session.refreshToken)
+
+      const replay = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/auth/refresh',
+        payload: { refreshToken: session.refreshToken },
+      })
+      expect(replay.statusCode).toBe(401)
+    } finally {
+      await client.built.close()
+    }
+  })
+
+  it('工作台注册、心跳与列表在线状态', async () => {
+    const client = await createClient()
+    try {
+      const session = await client.register('dave')
+      const keys = await workbenchKeys()
+      const registered = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/workbenches',
+        headers: client.auth(session.accessToken),
+        payload: { name: '我的电脑', publicKey: keys.publicKey, secret: keys.secret, version: '0.1.0' },
+      })
+      expect(registered.statusCode).toBe(201)
+      const workbench = registered.json().workbench
+
+      const heartbeat = await client.app.inject({
+        method: 'POST',
+        url: `/cp/v1/workbenches/${workbench.id}/heartbeat`,
+        headers: { 'x-workbench-secret': keys.secret },
+        payload: { version: '0.1.1' },
+      })
+      expect(heartbeat.statusCode).toBe(200)
+
+      const list = await client.app.inject({
+        method: 'GET',
+        url: '/cp/v1/workbenches',
+        headers: client.auth(session.accessToken),
+      })
+      expect(list.json().workbenches).toHaveLength(1)
+      expect(list.json().workbenches[0]).toMatchObject({ name: '我的电脑', online: true, version: '0.1.1' })
+
+      const wrongSecret = await client.app.inject({
+        method: 'POST',
+        url: `/cp/v1/workbenches/${workbench.id}/heartbeat`,
+        headers: { 'x-workbench-secret': 'wrong' },
+        payload: {},
+      })
+      expect(wrongSecret.statusCode).toBe(401)
+    } finally {
+      await client.built.close()
+    }
+  })
+
+  it('完整配对链路：建码 → 确认 → 设备授权 → 吊销', async () => {
+    const client = await createClient()
+    try {
+      const session = await client.register('erin')
+      const keys = await workbenchKeys()
+      const registered = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/workbenches',
+        headers: client.auth(session.accessToken),
+        payload: { name: '书房主机', publicKey: keys.publicKey, secret: keys.secret },
+      })
+      const workbench = registered.json().workbench
+
+      const created = await client.app.inject({
+        method: 'POST',
+        url: `/cp/v1/workbenches/${workbench.id}/pairings`,
+        headers: { 'x-workbench-secret': keys.secret },
+      })
+      expect(created.statusCode).toBe(201)
+      const pairing = created.json()
+      expect(pairing.code).toMatch(/^\d{6}$/)
+
+      const wrong = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/pair/confirm',
+        headers: client.auth(session.accessToken),
+        payload: {
+          pairingId: pairing.pairingId,
+          code: pairing.code === '000000' ? '111111' : '000000',
+          deviceName: 'Pixel',
+          devicePublicKey: (await workbenchKeys()).publicKey,
+        },
+      })
+      expect(wrong.statusCode).toBe(400)
+
+      const phoneKeys = await workbenchKeys()
+      const confirmed = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/pair/confirm',
+        headers: client.auth(session.accessToken),
+        payload: {
+          pairingId: pairing.pairingId,
+          code: pairing.code,
+          deviceName: 'Pixel',
+          devicePublicKey: phoneKeys.publicKey,
+        },
+      })
+      expect(confirmed.statusCode).toBe(200)
+      const result = confirmed.json()
+      expect(result.pairingGrant.split('.')).toHaveLength(3)
+      expect(result.scopes).toContain('sessions:read')
+
+      const status = await client.app.inject({
+        method: 'GET',
+        url: `/cp/v1/workbenches/${workbench.id}/pairings/${pairing.pairingId}`,
+        headers: { 'x-workbench-secret': keys.secret },
+      })
+      expect(status.json()).toMatchObject({ status: 'confirmed', deviceId: result.device.id })
+
+      const devices = await client.app.inject({
+        method: 'GET',
+        url: '/cp/v1/devices',
+        headers: client.auth(session.accessToken),
+      })
+      expect(devices.json().devices[0]).toMatchObject({
+        name: 'Pixel',
+        workbenches: [expect.objectContaining({ id: workbench.id })],
+      })
+
+      const revoked = await client.app.inject({
+        method: 'DELETE',
+        url: `/cp/v1/devices/${result.device.id}`,
+        headers: client.auth(session.accessToken),
+      })
+      expect(revoked.statusCode).toBe(204)
+
+      const devicesAfter = await client.app.inject({
+        method: 'GET',
+        url: '/cp/v1/devices',
+        headers: client.auth(session.accessToken),
+      })
+      expect(devicesAfter.json().devices[0]).toMatchObject({ revoked: true, workbenches: [] })
+    } finally {
+      await client.built.close()
+    }
+  })
+
+  it('配对码错误 5 次后锁定', async () => {
+    const client = await createClient()
+    try {
+      const session = await client.register('frank')
+      const keys = await workbenchKeys()
+      const registered = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/workbenches',
+        headers: client.auth(session.accessToken),
+        payload: { name: 'PC', publicKey: keys.publicKey, secret: keys.secret },
+      })
+      const pairing = (
+        await client.app.inject({
+          method: 'POST',
+          url: `/cp/v1/workbenches/${registered.json().workbench.id}/pairings`,
+          headers: { 'x-workbench-secret': keys.secret },
+        })
+      ).json()
+      const phoneKeys = await workbenchKeys()
+      const wrongCode = pairing.code === '000000' ? '111111' : '000000'
+      for (let i = 0; i < 5; i += 1) {
+        await client.app.inject({
+          method: 'POST',
+          url: '/cp/v1/pair/confirm',
+          headers: client.auth(session.accessToken),
+          payload: {
+            pairingId: pairing.pairingId,
+            code: wrongCode,
+            deviceName: 'Pixel',
+            devicePublicKey: phoneKeys.publicKey,
+          },
+        })
+      }
+      const locked = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/pair/confirm',
+        headers: client.auth(session.accessToken),
+        payload: {
+          pairingId: pairing.pairingId,
+          code: pairing.code,
+          deviceName: 'Pixel',
+          devicePublicKey: phoneKeys.publicKey,
+        },
+      })
+      expect(locked.statusCode).toBe(429)
+      expect(locked.json().error.code).toBe('pair_locked')
+    } finally {
+      await client.built.close()
+    }
+  })
+})

@@ -17,6 +17,8 @@ export type AppConfig = {
   workbenchOnlineWindowSeconds: number
   /** 0 表示关闭限流（仅测试）。 */
   rateLimitMax: number
+  /** 允许跨域的来源，逗号分隔；默认只放行本机 H5 调试端口，生产按需配置。 */
+  corsOrigins: string
   logLevel: string
 }
 
@@ -45,6 +47,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     pairingGrantTtlSeconds: Number(env.CP_PAIRING_GRANT_TTL ?? 2 * 60),
     workbenchOnlineWindowSeconds: Number(env.CP_WORKBENCH_ONLINE_WINDOW ?? 90),
     rateLimitMax: Number(env.CP_RATE_LIMIT_MAX ?? 120),
+    corsOrigins:
+      env.CP_CORS_ORIGINS ??
+      'http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5174,http://localhost:5174',
     logLevel: env.CP_LOG_LEVEL ?? 'info',
   }
 }

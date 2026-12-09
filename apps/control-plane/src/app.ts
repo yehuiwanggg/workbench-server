@@ -1,4 +1,5 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify'
+import cors from '@fastify/cors'
 import swagger from '@fastify/swagger'
 import rateLimit from '@fastify/rate-limit'
 import {
@@ -57,6 +58,21 @@ export async function buildApp(options: {
     })
   }
   app.decorate('requireAuth', requireAuth)
+
+  // 手机端 H5 调试时页面来源与控制面不同源，需要在服务端显式放行；
+  // 原生 App 不受 CORS 约束。默认只放行本机 H5 调试端口，生产用 CP_CORS_ORIGINS 收紧。
+  await app.register(cors, {
+    origin:
+      config.corsOrigins === '*'
+        ? true
+        : config.corsOrigins
+            .split(',')
+            .map((value) => value.trim())
+            .filter(Boolean),
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['content-type', 'authorization', 'x-workbench-secret'],
+    maxAge: 600,
+  })
 
   if (config.rateLimitMax > 0) {
     await app.register(rateLimit, {

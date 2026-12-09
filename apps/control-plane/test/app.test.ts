@@ -211,7 +211,7 @@ describe('control plane', () => {
         url: '/cp/v1/pair/confirm',
         headers: client.auth(session.accessToken),
         payload: {
-          pairingId: pairing.pairingId,
+          workbenchId: workbench.id,
           code: pairing.code === '000000' ? '111111' : '000000',
           deviceName: 'Pixel',
           devicePublicKey: (await workbenchKeys()).publicKey,
@@ -225,7 +225,7 @@ describe('control plane', () => {
         url: '/cp/v1/pair/confirm',
         headers: client.auth(session.accessToken),
         payload: {
-          pairingId: pairing.pairingId,
+          workbenchId: workbench.id,
           code: pairing.code,
           deviceName: 'Pixel',
           devicePublicKey: phoneKeys.publicKey,
@@ -282,10 +282,11 @@ describe('control plane', () => {
         headers: client.auth(session.accessToken),
         payload: { name: 'PC', publicKey: keys.publicKey, secret: keys.secret },
       })
+      const workbench = registered.json().workbench
       const pairing = (
         await client.app.inject({
           method: 'POST',
-          url: `/cp/v1/workbenches/${registered.json().workbench.id}/pairings`,
+          url: `/cp/v1/workbenches/${workbench.id}/pairings`,
           headers: { 'x-workbench-secret': keys.secret },
         })
       ).json()
@@ -297,7 +298,7 @@ describe('control plane', () => {
           url: '/cp/v1/pair/confirm',
           headers: client.auth(session.accessToken),
           payload: {
-            pairingId: pairing.pairingId,
+            workbenchId: workbench.id,
             code: wrongCode,
             deviceName: 'Pixel',
             devicePublicKey: phoneKeys.publicKey,
@@ -309,7 +310,7 @@ describe('control plane', () => {
         url: '/cp/v1/pair/confirm',
         headers: client.auth(session.accessToken),
         payload: {
-          pairingId: pairing.pairingId,
+          workbenchId: workbench.id,
           code: pairing.code,
           deviceName: 'Pixel',
           devicePublicKey: phoneKeys.publicKey,

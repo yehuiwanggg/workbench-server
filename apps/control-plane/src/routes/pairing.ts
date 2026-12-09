@@ -1,5 +1,5 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
-import { and, eq } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
 import { importJWK } from 'jose'
 import { randomInt } from 'node:crypto'
 import { z } from 'zod'
@@ -140,7 +140,9 @@ export const pairingRoutes: FastifyPluginAsyncZod = async (app) => {
         tags: ['pairing'],
         summary: '手机确认配对，换取 pairingGrant',
         body: z.object({
-          pairingId: z.string().min(1),
+          // 手机只拿得到工作台 ID 和 6 位码（二维码/手输都不带服务端配对记录 ID），
+          // 因此按工作台定位待确认配对，避免把内部配对记录 ID 泄露给客户端。
+          workbenchId: z.string().min(1),
           code: z.string().regex(/^\d{6}$/, '配对码为 6 位数字'),
           deviceName: z.string().trim().min(1).max(32),
           devicePublicKey: deviceJwkSchema,
@@ -158,17 +160,33 @@ export const pairingRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (request) => {
       const userId = request.auth!.userId
-      const { pairingId, code, deviceName, devicePublicKey } = request.body
+      const { workbenchId, code, deviceName, devicePublicKey } = request.body
       try {
         await importJWK(devicePublicKey, 'ES256')
       } catch {
         throw errors.invalidRequest('设备公钥格式不正确')
       }
 
-      const rows = await app.db.select().from(pairings).where(eq(pairings.id, pairingId)).limit(1)
+      // 同一工作台可能多次生成配对码，确认时只认最新一条 pending：
+      // 旧码即使未过期也不能再用，否则工作台刷新二维码后旧码仍可配对。
+      const rows = await app.db
+        .select()
+        .from(pairings)
+        .where(
+          and(
+            eq(pairings.workbenchId, workbenchId),
+            eq(pairings.userId, userId),
+            eq(pairings.status, 'pending'),
+          ),
+        )
+        .orderBy(desc(pairings.createdAt))
+        .limit(1)
       const pairing = rows[0]
-      if (!pairing || pairing.userId !== userId) throw errors.notFound('配对会话不存在')
-      if (pairing.status === 'confirmed') throw errors.conflict('pair_already_used', '配对码已被使用')
+      if (!pairing) {
+        throw new ApiError('pair_not_found', 404, '没有待确认的配对码，请在工作台重新生成', {
+          retryable: true,
+        })
+      }
       if (pairing.status !== 'pending' || pairing.expiresAt.getTime() <= Date.now()) {
         await app.db.update(pairings).set({ status: 'expired' }).where(eq(pairings.id, pairing.id))
         throw new ApiError('pair_expired', 410, '配对码已过期，请在工作台重新生成', { retryable: true })

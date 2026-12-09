@@ -54,14 +54,14 @@ const heartbeat = await call<{ ok: boolean }>('POST', `workbenches/${workbench.w
 })
 console.log('5. heartbeat', heartbeat.ok)
 
-const pairing = await call<{ pairingId: string; code: string }>('POST', `workbenches/${workbench.workbench.id}/pairings`, {
+const pairing = await call<{ code: string }>('POST', `workbenches/${workbench.workbench.id}/pairings`, {
   secret: workbenchSecret,
 })
-console.log('6. pairing', pairing.pairingId, pairing.code)
+console.log('6. pairing', pairing.code)
 
 const confirmed = await call<{ pairingGrant: string; device: { id: string }; scopes: string[] }>('POST', 'pair/confirm', {
   token: registered.accessToken,
-  body: { pairingId: pairing.pairingId, code: pairing.code, deviceName: '冒烟手机', devicePublicKey: await ecKey() },
+  body: { workbenchId: workbench.workbench.id, code: pairing.code, deviceName: '冒烟手机', devicePublicKey: await ecKey() },
 })
 console.log('7. confirm', confirmed.device.id, `scopes=${confirmed.scopes.length}`, `grantParts=${confirmed.pairingGrant.split('.').length}`)
 

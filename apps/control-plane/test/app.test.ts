@@ -335,6 +335,15 @@ describe('control plane', () => {
         payload: { name: 'PC', publicKey: keys.publicKey, secret: keys.secret },
       })
       const workbench = registered.json().workbench
+      // 心跳把公网网关地址带上来，配对结果里必须能取到，手机才不用手填地址。
+      const gatewayUrl = 'http://192.168.1.20:8791/remote-gateway'
+      const beat = await client.app.inject({
+        method: 'POST',
+        url: `/cp/v1/workbenches/${workbench.id}/heartbeat`,
+        headers: { 'x-workbench-secret': keys.secret },
+        payload: { version: '0.1.0', gatewayUrl },
+      })
+      expect(beat.statusCode).toBe(200)
       const pairing = (
         await client.app.inject({
           method: 'POST',
@@ -360,7 +369,11 @@ describe('control plane', () => {
         payload: { code: pairing.code, deviceName: 'Pixel 8', devicePublicKey: phoneKeys.publicKey },
       })
       expect(confirmed.statusCode).toBe(200)
-      expect(confirmed.json().workbench).toMatchObject({ id: workbench.id, name: 'PC' })
+      expect(confirmed.json().workbench).toMatchObject({
+        id: workbench.id,
+        name: 'PC',
+        gatewayUrl,
+      })
       expect(confirmed.json().pairingGrant.split('.')).toHaveLength(3)
 
       // 已确认的配对码不能复用

@@ -251,7 +251,8 @@ export const pairingRoutes: FastifyPluginAsyncZod = async (app) => {
           200: z.object({
             pairingGrant: z.string(),
             grantExpiresIn: z.number(),
-            workbench: z.object({ id: z.string(), name: z.string() }),
+            // 少了 gatewayUrl 会被 Fastify 序列化剥掉，手机端就拿不到网关地址。
+            workbench: z.object({ id: z.string(), name: z.string(), gatewayUrl: z.string().nullable() }),
             device: z.object({ id: z.string(), name: z.string() }),
             scopes: z.array(z.string()),
           }),
@@ -339,7 +340,8 @@ export const pairingRoutes: FastifyPluginAsyncZod = async (app) => {
           200: z.object({
             pairingGrant: z.string(),
             grantExpiresIn: z.number(),
-            workbench: z.object({ id: z.string(), name: z.string() }),
+            // 少了 gatewayUrl 会被 Fastify 序列化剥掉，手机端就拿不到网关地址。
+            workbench: z.object({ id: z.string(), name: z.string(), gatewayUrl: z.string().nullable() }),
             device: z.object({ id: z.string(), name: z.string() }),
             scopes: z.array(z.string()),
           }),

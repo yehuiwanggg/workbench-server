@@ -322,4 +322,57 @@ describe('control plane', () => {
       await client.built.close()
     }
   })
+
+  it('仅凭配对码直接添加工作台（confirm-code）', async () => {
+    const client = await createClient()
+    try {
+      const session = await client.register('gina')
+      const keys = await workbenchKeys()
+      const registered = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/workbenches',
+        headers: client.auth(session.accessToken),
+        payload: { name: 'PC', publicKey: keys.publicKey, secret: keys.secret },
+      })
+      const workbench = registered.json().workbench
+      const pairing = (
+        await client.app.inject({
+          method: 'POST',
+          url: `/cp/v1/workbenches/${workbench.id}/pairings`,
+          headers: { 'x-workbench-secret': keys.secret },
+        })
+      ).json()
+      const phoneKeys = await workbenchKeys()
+      const wrongCode = pairing.code === '000000' ? '111111' : '000000'
+
+      const wrong = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/pair/confirm-code',
+        headers: client.auth(session.accessToken),
+        payload: { code: wrongCode, deviceName: 'Pixel 8', devicePublicKey: phoneKeys.publicKey },
+      })
+      expect(wrong.statusCode).toBe(400)
+
+      const confirmed = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/pair/confirm-code',
+        headers: client.auth(session.accessToken),
+        payload: { code: pairing.code, deviceName: 'Pixel 8', devicePublicKey: phoneKeys.publicKey },
+      })
+      expect(confirmed.statusCode).toBe(200)
+      expect(confirmed.json().workbench).toMatchObject({ id: workbench.id, name: 'PC' })
+      expect(confirmed.json().pairingGrant.split('.')).toHaveLength(3)
+
+      // 已确认的配对码不能复用
+      const reused = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/pair/confirm-code',
+        headers: client.auth(session.accessToken),
+        payload: { code: pairing.code, deviceName: 'Pixel 8', devicePublicKey: phoneKeys.publicKey },
+      })
+      expect(reused.statusCode).toBe(400)
+    } finally {
+      await client.built.close()
+    }
+  })
 })

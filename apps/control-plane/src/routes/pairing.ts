@@ -1,5 +1,5 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, inArray } from 'drizzle-orm'
 import { importJWK } from 'jose'
 import { randomInt } from 'node:crypto'
 import { z } from 'zod'
@@ -43,6 +43,101 @@ async function assertWorkbenchSecret(
     throw errors.unauthorized('工作台凭据无效')
   }
   return workbench
+}
+
+/**
+ * 配对确认的公共落库：设备建档/恢复、授权、签发 pairingGrant、标记配对已确认。
+ * 两条入口（手机已知工作台 / 只拿到 6 位码）共用，避免授权逻辑分叉后两边不一致。
+ */
+async function finalizePairing(
+  app: Parameters<FastifyPluginAsyncZod>[0],
+  input: {
+    userId: string
+    pairing: typeof pairings.$inferSelect
+    deviceName: string
+    devicePublicKey: z.infer<typeof deviceJwkSchema>
+  },
+) {
+  const { userId, pairing, deviceName, devicePublicKey } = input
+  const publicKeyJson = JSON.stringify(devicePublicKey)
+  const existingDevices = await app.db
+    .select()
+    .from(devices)
+    .where(and(eq(devices.userId, userId), eq(devices.publicKey, publicKeyJson)))
+    .limit(1)
+  let deviceId = existingDevices[0]?.id
+  if (deviceId) {
+    await app.db
+      .update(devices)
+      .set({ name: deviceName, revokedAt: null, lastSeenAt: new Date() })
+      .where(eq(devices.id, deviceId))
+  } else {
+    deviceId = newId('dev')
+    await app.db.insert(devices).values({
+      id: deviceId,
+      userId,
+      name: deviceName,
+      publicKey: publicKeyJson,
+      lastSeenAt: new Date(),
+    })
+  }
+
+  // 同一设备重复配对同一工作台时复用授权，避免出现两条重复记录
+  const grantRows = await app.db
+    .select()
+    .from(grants)
+    .where(and(eq(grants.deviceId, deviceId), eq(grants.workbenchId, pairing.workbenchId)))
+    .limit(1)
+  if (grantRows[0]) {
+    await app.db
+      .update(grants)
+      .set({ scopes: DEFAULT_SCOPES, revokedAt: null })
+      .where(eq(grants.id, grantRows[0].id))
+  } else {
+    await app.db.insert(grants).values({
+      id: newId('grant'),
+      deviceId,
+      workbenchId: pairing.workbenchId,
+      scopes: DEFAULT_SCOPES,
+    })
+  }
+
+  const workbenchRows = await app.db
+    .select()
+    .from(workbenches)
+    .where(eq(workbenches.id, pairing.workbenchId))
+    .limit(1)
+  const workbench = workbenchRows[0]
+  if (!workbench) throw errors.notFound('工作台不存在')
+
+  const pairingGrant = await app.signing.signPairingGrant({
+    issuer: app.appConfig.issuer,
+    audience: pairing.workbenchId,
+    subject: deviceId,
+    pairId: pairing.id,
+    devicePublicKey: publicKeyJson,
+    ttlSeconds: app.appConfig.pairingGrantTtlSeconds,
+  })
+
+  await app.db
+    .update(pairings)
+    .set({ status: 'confirmed', deviceId, confirmedAt: new Date() })
+    .where(eq(pairings.id, pairing.id))
+  await writeAudit(app.db, {
+    actorId: userId,
+    action: 'pairing.confirm',
+    targetType: 'workbench',
+    targetId: pairing.workbenchId,
+    meta: { deviceId, pairingId: pairing.id },
+  })
+
+  return {
+    pairingGrant,
+    grantExpiresIn: app.appConfig.pairingGrantTtlSeconds,
+    workbench: { id: workbench.id, name: workbench.name },
+    device: { id: deviceId, name: deviceName },
+    scopes: DEFAULT_SCOPES,
+  }
 }
 
 export const pairingRoutes: FastifyPluginAsyncZod = async (app) => {
@@ -216,85 +311,92 @@ export const pairingRoutes: FastifyPluginAsyncZod = async (app) => {
         throw errors.invalidRequest('配对码不正确')
       }
 
-      const publicKeyJson = JSON.stringify(devicePublicKey)
-      const existingDevices = await app.db
-        .select()
-        .from(devices)
-        .where(and(eq(devices.userId, userId), eq(devices.publicKey, publicKeyJson)))
-        .limit(1)
-      let deviceId = existingDevices[0]?.id
-      if (deviceId) {
-        await app.db
-          .update(devices)
-          .set({ name: deviceName, revokedAt: null, lastSeenAt: new Date() })
-          .where(eq(devices.id, deviceId))
-      } else {
-        deviceId = newId('dev')
-        await app.db.insert(devices).values({
-          id: deviceId,
-          userId,
-          name: deviceName,
-          publicKey: publicKeyJson,
-          lastSeenAt: new Date(),
-        })
+      return finalizePairing(app, { userId, pairing, deviceName, devicePublicKey })
+    },
+  )
+
+  app.post(
+    '/pair/confirm-code',
+    {
+      preHandler: [app.requireAuth],
+      // 只凭 6 位码确认时没有工作台 ID 可以定位配对记录，必须严格限流防爆破；
+      // 上限压到每分钟 10 次，正常用户在电脑前输码远用不到。
+      config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+      schema: {
+        tags: ['pairing'],
+        summary: '手机仅凭配对码确认（自动匹配账号下的工作台）',
+        body: z.object({
+          code: z.string().regex(/^\d{6}$/, '配对码为 6 位数字'),
+          deviceName: z.string().trim().min(1).max(32),
+          devicePublicKey: deviceJwkSchema,
+        }),
+        response: {
+          200: z.object({
+            pairingGrant: z.string(),
+            grantExpiresIn: z.number(),
+            workbench: z.object({ id: z.string(), name: z.string() }),
+            device: z.object({ id: z.string(), name: z.string() }),
+            scopes: z.array(z.string()),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const userId = request.auth!.userId
+      const { code, deviceName, devicePublicKey } = request.body
+      try {
+        await importJWK(devicePublicKey, 'ES256')
+      } catch {
+        throw errors.invalidRequest('设备公钥格式不正确')
       }
 
-      // 同一设备重复配对同一工作台时复用授权，避免出现两条重复记录
-      const grantRows = await app.db
-        .select()
-        .from(grants)
-        .where(and(eq(grants.deviceId, deviceId), eq(grants.workbenchId, pairing.workbenchId)))
-        .limit(1)
-      if (grantRows[0]) {
-        await app.db
-          .update(grants)
-          .set({ scopes: DEFAULT_SCOPES, revokedAt: null })
-          .where(eq(grants.id, grantRows[0].id))
-      } else {
-        await app.db.insert(grants).values({
-          id: newId('grant'),
-          deviceId,
-          workbenchId: pairing.workbenchId,
-          scopes: DEFAULT_SCOPES,
-        })
-      }
-
+      // 配对码哈希带 pairingId 盐，无法反查，只能在该账号名下所有待确认配对里逐一比对。
+      // 候选按创建时间取最新 20 条：账号下正常不会同时挂大量待确认码，超过说明在反复生成，旧的本来也不该再用。
       const workbenchRows = await app.db
-        .select()
+        .select({ id: workbenches.id })
         .from(workbenches)
-        .where(eq(workbenches.id, pairing.workbenchId))
-        .limit(1)
-      const workbench = workbenchRows[0]
-      if (!workbench) throw errors.notFound('工作台不存在')
-
-      const pairingGrant = await app.signing.signPairingGrant({
-        issuer: app.appConfig.issuer,
-        audience: pairing.workbenchId,
-        subject: deviceId,
-        pairId: pairing.id,
-        devicePublicKey: publicKeyJson,
-        ttlSeconds: app.appConfig.pairingGrantTtlSeconds,
-      })
-
-      await app.db
-        .update(pairings)
-        .set({ status: 'confirmed', deviceId, confirmedAt: new Date() })
-        .where(eq(pairings.id, pairing.id))
-      await writeAudit(app.db, {
-        actorId: userId,
-        action: 'pairing.confirm',
-        targetType: 'workbench',
-        targetId: pairing.workbenchId,
-        meta: { deviceId, pairingId: pairing.id },
-      })
-
-      return {
-        pairingGrant,
-        grantExpiresIn: app.appConfig.pairingGrantTtlSeconds,
-        workbench: { id: workbench.id, name: workbench.name },
-        device: { id: deviceId, name: deviceName },
-        scopes: DEFAULT_SCOPES,
+        .where(eq(workbenches.userId, userId))
+      const workbenchIds = workbenchRows.map((row) => row.id)
+      if (workbenchIds.length === 0) {
+        throw new ApiError('pair_not_found', 404, '账号下还没有工作台，请先在电脑端登录并开启手机远程', {
+          retryable: true,
+        })
       }
+
+      const candidates = await app.db
+        .select()
+        .from(pairings)
+        .where(
+          and(
+            eq(pairings.userId, userId),
+            eq(pairings.status, 'pending'),
+            inArray(pairings.workbenchId, workbenchIds),
+          ),
+        )
+        .orderBy(desc(pairings.createdAt))
+        .limit(20)
+
+      const matched = candidates.find((row) =>
+        constantTimeEqualHex(pairingCodeHash(row.id, code), row.codeHash),
+      )
+      if (!matched) {
+        await writeAudit(app.db, {
+          actorId: userId,
+          action: 'pairing.code_invalid',
+          targetType: 'pairing',
+          meta: { mode: 'code' },
+        })
+        throw errors.invalidRequest('配对码不正确，请核对电脑端显示的 6 位数字')
+      }
+      if (matched.lockedUntil && matched.lockedUntil.getTime() > Date.now()) {
+        throw errors.tooMany('pair_locked', '配对码错误次数过多，请稍后再试')
+      }
+      if (matched.expiresAt.getTime() <= Date.now()) {
+        await app.db.update(pairings).set({ status: 'expired' }).where(eq(pairings.id, matched.id))
+        throw new ApiError('pair_expired', 410, '配对码已过期，请在工作台重新生成', { retryable: true })
+      }
+
+      return finalizePairing(app, { userId, pairing: matched, deviceName, devicePublicKey })
     },
   )
 

@@ -17,6 +17,7 @@ import { ApiError, errors } from './errors.js'
 import { authRoutes } from './routes/auth.js'
 import { workbenchRoutes } from './routes/workbenches.js'
 import { pairingRoutes } from './routes/pairing.js'
+import { jwksRoutes } from './routes/jwks.js'
 import './types.js'
 
 export type BuiltApp = {
@@ -148,6 +149,7 @@ export async function buildApp(options: {
   await app.register(authRoutes, { prefix: '/cp/v1' })
   await app.register(workbenchRoutes, { prefix: '/cp/v1' })
   await app.register(pairingRoutes, { prefix: '/cp/v1' })
+  await app.register(jwksRoutes, { prefix: '/cp/v1' })
 
   app.get('/openapi.json', async () => app.swagger())
 

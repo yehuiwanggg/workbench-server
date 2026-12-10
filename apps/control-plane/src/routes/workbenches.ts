@@ -18,10 +18,19 @@ const workbenchPublicSchema = z.object({
   id: z.string(),
   name: z.string(),
   version: z.string().nullable(),
+  gatewayUrl: z.string().nullable(),
   online: z.boolean(),
   lastSeenAt: z.string().nullable(),
   createdAt: z.string(),
 })
+
+/** 网关地址只接受 http/https：手机要直连，不能是 file、ws 之类。 */
+const gatewayUrlSchema = z
+  .string()
+  .trim()
+  .max(300)
+  .url()
+  .refine((value) => /^https?:\/\//i.test(value), { message: '网关地址必须是 http(s) URL' })
 
 async function assertWorkbenchSecret(
   app: Parameters<FastifyPluginAsyncZod>[0],
@@ -50,13 +59,14 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
           publicKey: jwkSchema,
           secret: z.string().min(32).max(128),
           version: z.string().trim().max(32).optional(),
+          gatewayUrl: gatewayUrlSchema.optional(),
         }),
         response: { 201: z.object({ workbench: workbenchPublicSchema }) },
       },
     },
     async (request, reply) => {
       const userId = request.auth!.userId
-      const { name, publicKey, secret, version } = request.body
+      const { name, publicKey, secret, version, gatewayUrl } = request.body
       // 先验证公钥是可用的 P-256 公钥，避免把垃圾 JWK 存进库
       try {
         await importJWK(publicKey, 'ES256')
@@ -72,6 +82,7 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
         publicKey: JSON.stringify(publicKey),
         secretHash: sha256(secret),
         version: version ?? null,
+        gatewayUrl: gatewayUrl ?? null,
         lastSeenAt: now,
         createdAt: now,
       })
@@ -88,6 +99,7 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
           id,
           name,
           version: version ?? null,
+          gatewayUrl: gatewayUrl ?? null,
           online: true,
           lastSeenAt: now.toISOString(),
           createdAt: now.toISOString(),
@@ -117,6 +129,7 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
           id: row.id,
           name: row.name,
           version: row.version,
+          gatewayUrl: row.gatewayUrl,
           online: Boolean(row.lastSeenAt && now - row.lastSeenAt.getTime() <= windowMs),
           lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
           createdAt: row.createdAt.toISOString(),
@@ -132,7 +145,10 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
         tags: ['workbenches'],
         summary: '工作台心跳（用工作台密钥认证）',
         params: z.object({ id: z.string() }),
-        body: z.object({ version: z.string().trim().max(32).optional() }),
+        body: z.object({
+          version: z.string().trim().max(32).optional(),
+          gatewayUrl: gatewayUrlSchema.optional(),
+        }),
         response: { 200: z.object({ ok: z.boolean(), serverTime: z.string() }) },
       },
     },
@@ -145,7 +161,11 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
       )
       await app.db
         .update(workbenches)
-        .set({ lastSeenAt: new Date(), version: request.body.version ?? workbench.version })
+        .set({
+          lastSeenAt: new Date(),
+          version: request.body.version ?? workbench.version,
+          gatewayUrl: request.body.gatewayUrl ?? workbench.gatewayUrl,
+        })
         .where(eq(workbenches.id, workbench.id))
       return { ok: true, serverTime: new Date().toISOString() }
     },

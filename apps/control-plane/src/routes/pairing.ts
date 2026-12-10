@@ -134,7 +134,12 @@ async function finalizePairing(
   return {
     pairingGrant,
     grantExpiresIn: app.appConfig.pairingGrantTtlSeconds,
-    workbench: { id: workbench.id, name: workbench.name },
+    workbench: {
+      id: workbench.id,
+      name: workbench.name,
+      // 手机拿这个地址直连网关；用户不再需要在 App 里手填网关地址和令牌。
+      gatewayUrl: workbench.gatewayUrl ?? null,
+    },
     device: { id: deviceId, name: deviceName },
     scopes: DEFAULT_SCOPES,
   }

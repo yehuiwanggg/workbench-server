@@ -65,6 +65,8 @@ export const workbenches = pgTable(
     publicKey: text('public_key').notNull(),
     secretHash: text('secret_hash').notNull(),
     version: text('version'),
+    // 手机配对后直连这个地址的网关；工作台注册/心跳时上报，用户不再手填。
+    gatewayUrl: text('gateway_url'),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },

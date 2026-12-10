@@ -1,4 +1,4 @@
-import { readFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, readdirSync, mkdirSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
 import { drizzle as drizzlePglite } from 'drizzle-orm/pglite'
 import { drizzle as drizzlePg } from 'drizzle-orm/node-postgres'
@@ -54,6 +54,14 @@ export async function createDatabase(options: {
 }
 
 export async function migrate(handle: DbHandle): Promise<void> {
-  const sql = readFileSync(new URL('../../drizzle/0001_init.sql', import.meta.url), 'utf8')
-  await handle.exec(sql)
+  // 迁移文件按文件名顺序执行，每个文件自身必须可重复执行（IF NOT EXISTS / 幂等语句）：
+  // 生产环境每次重启都会跑一遍，不能依赖“只跑一次”的状态。
+  const dir = new URL('../../drizzle/', import.meta.url)
+  const files = readdirSync(dir)
+    .filter((name) => name.endsWith('.sql'))
+    .sort()
+  for (const name of files) {
+    const sql = readFileSync(new URL(name, dir), 'utf8')
+    await handle.exec(sql)
+  }
 }

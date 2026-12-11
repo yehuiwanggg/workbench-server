@@ -18,6 +18,8 @@ import { authRoutes } from './routes/auth.js'
 import { workbenchRoutes } from './routes/workbenches.js'
 import { pairingRoutes } from './routes/pairing.js'
 import { jwksRoutes } from './routes/jwks.js'
+import { relayRoutes } from './routes/relay.js'
+import { WorkbenchRelay } from './relay.js'
 import './types.js'
 
 export type BuiltApp = {
@@ -49,6 +51,9 @@ export async function buildApp(options: {
   app.decorate('appConfig', config)
   app.decorate('signing', signing)
   app.decorateRequest('auth', null)
+  // 中继状态放进程内存：控制面多实例部署时手机请求会被路由到没有该工作台长轮询的实例，
+  // 所以 P1 只支持单实例；要扩容得换成共享队列（Redis 之类）。
+  app.decorate('relay', new WorkbenchRelay())
 
   const requireAuth = async (request: FastifyRequest, _reply: FastifyReply): Promise<void> => {
     const header = request.headers.authorization
@@ -150,6 +155,7 @@ export async function buildApp(options: {
   await app.register(workbenchRoutes, { prefix: '/cp/v1' })
   await app.register(pairingRoutes, { prefix: '/cp/v1' })
   await app.register(jwksRoutes, { prefix: '/cp/v1' })
+  await app.register(relayRoutes, { prefix: '/cp/v1' })
 
   app.get('/openapi.json', async () => app.swagger())
 

@@ -1,0 +1,149 @@
+import { randomUUID } from 'node:crypto'
+
+/**
+ * 工作台中继。
+ *
+ * 桌面端在 NAT 后面，手机无法直接连它，所以由桌面端主动向控制面长轮询"待转发请求"，
+ * 执行完再把响应回传，控制面负责把手机请求挂起等待结果。
+ * 这套设计不需要用户开端口、配隧道或安装任何额外工具。
+ */
+
+export interface RelayRequest {
+  id: string
+  method: string
+  /** 网关上的完整路径，例如 /remote-gateway/sessions。 */
+  path: string
+  headers: Record<string, string>
+  /** base64；GET 为 null。 */
+  body: string | null
+}
+
+export interface RelayResponse {
+  id: string
+  status: number
+  headers: Record<string, string>
+  body: string | null
+}
+
+export class RelayTimeoutError extends Error {
+  constructor() {
+    super('工作台响应超时')
+    this.name = 'RelayTimeoutError'
+  }
+}
+
+interface Waiter {
+  resolve: (requests: RelayRequest[]) => void
+  timer: NodeJS.Timeout
+}
+
+interface PendingRequest {
+  resolve: (response: RelayResponse) => void
+  timer: NodeJS.Timeout
+}
+
+const MAX_QUEUED_PER_WORKBENCH = 50
+const ONLINE_WINDOW_MS = 45_000
+
+export class WorkbenchRelay {
+  private readonly queues = new Map<string, RelayRequest[]>()
+  private readonly waiters = new Map<string, Waiter[]>()
+  private readonly pending = new Map<string, PendingRequest>()
+  private readonly lastPollAt = new Map<string, number>()
+
+  /** 桌面端是否还在长轮询（45 秒内有轮询即视为在线）。 */
+  isOnline(workbenchId: string): boolean {
+    const last = this.lastPollAt.get(workbenchId) ?? 0
+    return Date.now() - last < ONLINE_WINDOW_MS
+  }
+
+  /** 手机请求入队，挂起到桌面端执行完回传结果。 */
+  enqueue(workbenchId: string, request: Omit<RelayRequest, 'id'>, timeoutMs = 30_000): Promise<RelayResponse> {
+    const id = randomUUID()
+    return new Promise<RelayResponse>((resolve) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        resolveTimeout(resolve)
+      }, timeoutMs)
+      this.pending.set(id, { resolve, timer })
+
+      const full: RelayRequest = { ...request, id }
+      const waiter = this.takeWaiter(workbenchId)
+      if (waiter) {
+        clearTimeout(waiter.timer)
+        waiter.resolve([full])
+        return
+      }
+      const queue = this.queues.get(workbenchId) ?? []
+      // 队列无限增长会把内存吃满；满了就丢最旧的，交给它的超时兜底。
+      if (queue.length >= MAX_QUEUED_PER_WORKBENCH) queue.shift()
+      queue.push(full)
+      this.queues.set(workbenchId, queue)
+    })
+  }
+
+  /** 桌面端长轮询：有请求立即返回，没有就挂起到 waitMs 或新请求到达。 */
+  poll(workbenchId: string, waitMs: number): Promise<RelayRequest[]> {
+    this.lastPollAt.set(workbenchId, Date.now())
+
+    const queued = (this.queues.get(workbenchId) ?? []).splice(0, 4)
+    if (queued.length > 0) return Promise.resolve(queued)
+
+    return new Promise<RelayRequest[]>((resolve) => {
+      const waiter: Waiter = {
+        resolve,
+        timer: setTimeout(() => {
+          this.removeWaiter(workbenchId, waiter)
+          resolve([])
+        }, waitMs),
+      }
+      const list = this.waiters.get(workbenchId) ?? []
+      list.push(waiter)
+      this.waiters.set(workbenchId, list)
+    })
+  }
+
+  /** 桌面端回传执行结果；找不到对应请求说明已超时，直接丢弃。 */
+  complete(response: RelayResponse): boolean {
+    const pending = this.pending.get(response.id)
+    if (!pending) return false
+    clearTimeout(pending.timer)
+    this.pending.delete(response.id)
+    pending.resolve(response)
+    return true
+  }
+
+  private takeWaiter(workbenchId: string): Waiter | undefined {
+    const list = this.waiters.get(workbenchId)
+    if (!list || list.length === 0) return undefined
+    const waiter = list.shift()
+    if (list.length === 0) this.waiters.delete(workbenchId)
+    return waiter
+  }
+
+  private removeWaiter(workbenchId: string, waiter: Waiter): void {
+    const list = this.waiters.get(workbenchId)
+    if (!list) return
+    const index = list.indexOf(waiter)
+    if (index >= 0) list.splice(index, 1)
+    if (list.length === 0) this.waiters.delete(workbenchId)
+  }
+
+  }
+
+function resolveTimeout(resolve: (response: RelayResponse) => void): void {
+  // 超时用 504 体现，错误体和路由层保持一致，便于手机端按 code 提示。
+  resolve({
+    id: '',
+    status: 504,
+    headers: { 'content-type': 'application/json' },
+    body: Buffer.from(
+      JSON.stringify({ error: { code: 'workbench_timeout', message: '工作台响应超时', retryable: true } }),
+    ).toString('base64'),
+  })
+}
+
+/** 手机访问这台工作台的中继地址。 */
+export function relayGatewayUrl(publicUrl: string, workbenchId: string): string {
+  return `${publicUrl.replace(/\/+$/, '')}/cp/v1/gateway/${encodeURIComponent(workbenchId)}/remote-gateway`
+}

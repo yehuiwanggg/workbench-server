@@ -6,6 +6,7 @@ import { workbenches, grants } from '../db/schema.js'
 import { errors } from '../errors.js'
 import { newId, sha256, constantTimeEqualHex } from '../ids.js'
 import { writeAudit } from '../audit.js'
+import { assertWorkbenchSecret } from '../workbench-auth.js'
 
 const jwkSchema = z.object({
   kty: z.literal('EC'),
@@ -31,20 +32,6 @@ const gatewayUrlSchema = z
   .max(300)
   .url()
   .refine((value) => /^https?:\/\//i.test(value), { message: '网关地址必须是 http(s) URL' })
-
-async function assertWorkbenchSecret(
-  app: Parameters<FastifyPluginAsyncZod>[0],
-  workbenchId: string,
-  secret: string | undefined,
-) {
-  if (!secret) throw errors.unauthorized('缺少工作台凭据')
-  const rows = await app.db.select().from(workbenches).where(eq(workbenches.id, workbenchId)).limit(1)
-  const workbench = rows[0]
-  if (!workbench || !constantTimeEqualHex(sha256(secret), workbench.secretHash)) {
-    throw errors.unauthorized('工作台凭据无效')
-  }
-  return workbench
-}
 
 export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post(

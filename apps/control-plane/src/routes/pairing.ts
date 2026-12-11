@@ -7,6 +7,8 @@ import { pairings, workbenches, devices, grants } from '../db/schema.js'
 import { ApiError, errors } from '../errors.js'
 import { newId, sha256, constantTimeEqualHex } from '../ids.js'
 import { writeAudit } from '../audit.js'
+import { assertWorkbenchSecret } from '../workbench-auth.js'
+import { relayGatewayUrl } from '../relay.js'
 
 const deviceJwkSchema = z.object({
   kty: z.literal('EC'),
@@ -29,20 +31,6 @@ const DEFAULT_SCOPES = [
 
 function pairingCodeHash(pairingId: string, code: string): string {
   return sha256(`${pairingId}:${code}`)
-}
-
-async function assertWorkbenchSecret(
-  app: Parameters<FastifyPluginAsyncZod>[0],
-  workbenchId: string,
-  secret: string | undefined,
-) {
-  if (!secret) throw errors.unauthorized('缺少工作台凭据')
-  const rows = await app.db.select().from(workbenches).where(eq(workbenches.id, workbenchId)).limit(1)
-  const workbench = rows[0]
-  if (!workbench || !constantTimeEqualHex(sha256(secret), workbench.secretHash)) {
-    throw errors.unauthorized('工作台凭据无效')
-  }
-  return workbench
 }
 
 /**
@@ -137,8 +125,8 @@ async function finalizePairing(
     workbench: {
       id: workbench.id,
       name: workbench.name,
-      // 手机拿这个地址直连网关；用户不再需要在 App 里手填网关地址和令牌。
-      gatewayUrl: workbench.gatewayUrl ?? null,
+      // 手机拿到的是控制面中继地址，不需要用户配置隧道或填写网关地址。
+      gatewayUrl: relayGatewayUrl(app.appConfig.publicUrl, workbench.id),
     },
     device: { id: deviceId, name: deviceName },
     scopes: DEFAULT_SCOPES,

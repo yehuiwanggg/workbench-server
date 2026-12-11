@@ -372,7 +372,8 @@ describe('control plane', () => {
       expect(confirmed.json().workbench).toMatchObject({
         id: workbench.id,
         name: 'PC',
-        gatewayUrl,
+        // 配对确认后手机拿到的总是控制面中继地址，工作台上报的直连地址不再下发。
+        gatewayUrl: `http://127.0.0.1:8790/cp/v1/gateway/${workbench.id}/remote-gateway`,
       })
       expect(confirmed.json().pairingGrant.split('.')).toHaveLength(3)
 

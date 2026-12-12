@@ -372,8 +372,9 @@ describe('control plane', () => {
       expect(confirmed.json().workbench).toMatchObject({
         id: workbench.id,
         name: 'PC',
-        // 配对确认后手机拿到的总是控制面中继地址，工作台上报的直连地址不再下发。
-        gatewayUrl: `http://127.0.0.1:8790/cp/v1/gateway/${workbench.id}/remote-gateway`,
+        // 心跳上报了隧道地址时优先下发它，手机可以直连网关走 SSE；中继地址留作回退。
+        gatewayUrl,
+        relayGatewayUrl: `http://127.0.0.1:8790/cp/v1/gateway/${workbench.id}/remote-gateway`,
       })
       expect(confirmed.json().pairingGrant.split('.')).toHaveLength(3)
 

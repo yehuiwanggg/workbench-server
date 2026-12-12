@@ -119,14 +119,20 @@ async function finalizePairing(
     meta: { deviceId, pairingId: pairing.id },
   })
 
+  // 优先下发工作台自己上报的公网网关（隧道）地址：手机连它时能走网关的 SSE 推送，
+  // 不再按秒轮询；连不上时可用 relayGatewayUrl 回退到控制面中继。
+  const relayUrl = relayGatewayUrl(app.appConfig.publicUrl, workbench.id)
+  const reported = typeof workbench.gatewayUrl === 'string' ? workbench.gatewayUrl.trim() : ''
+  const tunnelUrl = /^https?:\/\/[^\s]+$/i.test(reported) ? reported : ''
+
   return {
     pairingGrant,
     grantExpiresIn: app.appConfig.pairingGrantTtlSeconds,
     workbench: {
       id: workbench.id,
       name: workbench.name,
-      // 手机拿到的是控制面中继地址，不需要用户配置隧道或填写网关地址。
-      gatewayUrl: relayGatewayUrl(app.appConfig.publicUrl, workbench.id),
+      gatewayUrl: tunnelUrl !== '' ? tunnelUrl : relayUrl,
+      relayGatewayUrl: relayUrl,
     },
     device: { id: deviceId, name: deviceName },
     scopes: DEFAULT_SCOPES,
@@ -240,7 +246,7 @@ export const pairingRoutes: FastifyPluginAsyncZod = async (app) => {
             pairingGrant: z.string(),
             grantExpiresIn: z.number(),
             // 少了 gatewayUrl 会被 Fastify 序列化剥掉，手机端就拿不到网关地址。
-            workbench: z.object({ id: z.string(), name: z.string(), gatewayUrl: z.string().nullable() }),
+            workbench: z.object({ id: z.string(), name: z.string(), gatewayUrl: z.string().nullable(), relayGatewayUrl: z.string().nullable() }),
             device: z.object({ id: z.string(), name: z.string() }),
             scopes: z.array(z.string()),
           }),
@@ -329,7 +335,7 @@ export const pairingRoutes: FastifyPluginAsyncZod = async (app) => {
             pairingGrant: z.string(),
             grantExpiresIn: z.number(),
             // 少了 gatewayUrl 会被 Fastify 序列化剥掉，手机端就拿不到网关地址。
-            workbench: z.object({ id: z.string(), name: z.string(), gatewayUrl: z.string().nullable() }),
+            workbench: z.object({ id: z.string(), name: z.string(), gatewayUrl: z.string().nullable(), relayGatewayUrl: z.string().nullable() }),
             device: z.object({ id: z.string(), name: z.string() }),
             scopes: z.array(z.string()),
           }),

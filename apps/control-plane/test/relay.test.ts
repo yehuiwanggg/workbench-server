@@ -89,17 +89,17 @@ describe('工作台中继', () => {
         headers: Record<string, string>
       }>
       expect(requests).toHaveLength(1)
-      expect(requests[0].method).toBe('GET')
-      expect(requests[0].path).toBe('/remote-gateway/health')
+      expect(requests[0]!.method).toBe('GET')
+      expect(requests[0]!.path).toBe('/remote-gateway/health')
       // 桌面端要拿手机的设备令牌去验，中继必须原样带过去
-      expect(requests[0].headers.authorization).toBe('Bearer device-token')
+      expect(requests[0]!.headers.authorization).toBe('Bearer device-token')
 
       const body = Buffer.from(JSON.stringify({ ok: true })).toString('base64')
       const accepted = await built.app.inject({
         method: 'POST',
         url: '/cp/v1/relay/result',
         headers,
-        payload: { id: requests[0].id, status: 200, headers: { 'content-type': 'application/json' }, body },
+        payload: { id: requests[0]!.id, status: 200, headers: { 'content-type': 'application/json' }, body },
       })
       expect(accepted.statusCode).toBe(200)
       expect(accepted.json().accepted).toBe(true)

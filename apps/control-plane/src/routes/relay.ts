@@ -34,6 +34,9 @@ export const relayRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post(
     '/relay/poll',
     {
+      // 中继控制通道按请求量放大（App 的每个网关请求 = 一次 poll + 一次 result），
+      // 不能落回全局 120/分钟 的桶；这里单独开一个宽一些的分组。
+      config: { rateLimit: { max: 1200, timeWindow: '1 minute' } },
       schema: {
         tags: ['relay'],
         summary: '桌面端长轮询待转发的网关请求',
@@ -52,6 +55,7 @@ export const relayRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post(
     '/relay/result',
     {
+      config: { rateLimit: { max: 1200, timeWindow: '1 minute' } },
       schema: {
         tags: ['relay'],
         summary: '桌面端回传网关响应',

@@ -60,25 +60,46 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
       } catch {
         throw errors.invalidRequest('工作台公钥格式不正确')
       }
-      const id = newId('wb')
       const now = new Date()
-      await app.db.insert(workbenches).values({
-        id,
-        userId,
-        name,
-        publicKey: JSON.stringify(publicKey),
-        secretHash: sha256(secret),
-        version: version ?? null,
-        gatewayUrl: gatewayUrl ?? null,
-        lastSeenAt: now,
-        createdAt: now,
-      })
+      const secretHash = sha256(secret)
+      // 同一账号下同名工作台视为同一台机器的重新注册：复用原记录并轮换密钥。
+      // 否则本地数据丢失/重装后，每次注册都会多一条同名工作台，手机端无法区分。
+      const [existing] = await app.db
+        .select()
+        .from(workbenches)
+        .where(and(eq(workbenches.userId, userId), eq(workbenches.name, name)))
+        .limit(1)
+      const id = existing?.id ?? newId('wb')
+      if (existing) {
+        await app.db
+          .update(workbenches)
+          .set({
+            publicKey: JSON.stringify(publicKey),
+            secretHash,
+            version: version ?? null,
+            gatewayUrl: gatewayUrl ?? null,
+            lastSeenAt: now,
+          })
+          .where(eq(workbenches.id, id))
+      } else {
+        await app.db.insert(workbenches).values({
+          id,
+          userId,
+          name,
+          publicKey: JSON.stringify(publicKey),
+          secretHash,
+          version: version ?? null,
+          gatewayUrl: gatewayUrl ?? null,
+          lastSeenAt: now,
+          createdAt: now,
+        })
+      }
       await writeAudit(app.db, {
         actorId: userId,
         action: 'workbench.register',
         targetType: 'workbench',
         targetId: id,
-        meta: { name },
+        meta: { name, reused: Boolean(existing) },
       })
       reply.code(201)
       return {
@@ -89,7 +110,7 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
           gatewayUrl: gatewayUrl ?? null,
           online: true,
           lastSeenAt: now.toISOString(),
-          createdAt: now.toISOString(),
+          createdAt: (existing?.createdAt ?? now).toISOString(),
         },
       }
     },

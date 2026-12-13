@@ -534,4 +534,54 @@ describe('control plane', () => {
       await built.close()
     }
   })
+
+  it('同名工作台重新注册复用原记录并轮换密钥', async () => {
+    const client = await createClient()
+    try {
+      const session = await client.register('bob')
+      const first = await workbenchKeys()
+      const created = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/workbenches',
+        headers: client.auth(session.accessToken),
+        payload: { name: 'PC', publicKey: first.publicKey, secret: first.secret },
+      })
+      expect(created.statusCode).toBe(201)
+      const id = created.json().workbench.id
+
+      const second = await workbenchKeys()
+      const again = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/workbenches',
+        headers: client.auth(session.accessToken),
+        payload: { name: 'PC', publicKey: second.publicKey, secret: second.secret },
+      })
+      expect(again.statusCode).toBe(201)
+      expect(again.json().workbench.id).toBe(id)
+
+      const newSecret = await client.app.inject({
+        method: 'POST',
+        url: `/cp/v1/workbenches/${id}/heartbeat`,
+        headers: { 'x-workbench-secret': second.secret },
+        payload: {},
+      })
+      expect(newSecret.statusCode).toBe(200)
+      const oldSecret = await client.app.inject({
+        method: 'POST',
+        url: `/cp/v1/workbenches/${id}/heartbeat`,
+        headers: { 'x-workbench-secret': first.secret },
+        payload: {},
+      })
+      expect(oldSecret.statusCode).toBe(401)
+
+      const list = await client.app.inject({
+        method: 'GET',
+        url: '/cp/v1/workbenches',
+        headers: client.auth(session.accessToken),
+      })
+      expect(list.json().workbenches).toHaveLength(1)
+    } finally {
+      await client.built.close()
+    }
+  })
 })

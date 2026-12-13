@@ -502,4 +502,36 @@ describe('control plane', () => {
       await built.close()
     }
   })
+
+  it('错误响应统一，OpenAPI 每个操作都声明默认错误响应', async () => {
+    const { built } = await createClient()
+    try {
+      const docs = (await built.app.inject({ method: 'GET', url: '/openapi.json' })).json()
+      expect(docs.components?.schemas?.ErrorResponse).toBeTruthy()
+      expect(docs.components.schemas.ErrorResponse.required).toContain('error')
+      for (const [path, item] of Object.entries(docs.paths ?? {})) {
+        for (const [method, operation] of Object.entries(item as Record<string, unknown>)) {
+          if (!['get', 'post', 'put', 'patch', 'delete'].includes(method)) continue
+          const responses = (operation as { responses?: Record<string, unknown> }).responses
+          expect(responses?.default, `${method} ${path} 缺少默认错误响应`).toBeTruthy()
+        }
+      }
+
+      const missing = await built.app.inject({ method: 'GET', url: '/cp/v1/not-exist' })
+      expect(missing.statusCode).toBe(404)
+      expect(missing.json().error).toMatchObject({ code: 'not_found', retryable: false })
+      expect(typeof missing.json().error.requestId).toBe('string')
+
+      const invalid = await built.app.inject({
+        method: 'POST',
+        url: '/cp/v1/auth/login',
+        payload: {},
+      })
+      expect(invalid.statusCode).toBe(400)
+      expect(invalid.json().error).toMatchObject({ code: 'invalid_request', retryable: false })
+      expect(Array.isArray(invalid.json().error.details)).toBe(true)
+    } finally {
+      await built.close()
+    }
+  })
 })

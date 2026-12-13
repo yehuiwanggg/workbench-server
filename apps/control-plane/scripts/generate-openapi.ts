@@ -5,11 +5,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { buildApp } from '../src/app.js'
+import { decorateOpenApi } from '../src/openapi.js'
 import { loadConfig } from '../src/config.js'
 
 const config = loadConfig({ CP_ACCESS_SECRET: 'openapi-export-secret-openapi-export' } as NodeJS.ProcessEnv)
 const { app, close } = await buildApp({ config })
-const spec = app.swagger()
+const spec = decorateOpenApi(app.swagger())
 const outputDir = path.resolve(process.cwd(), '../../openapi')
 mkdirSync(outputDir, { recursive: true })
 writeFileSync(path.join(outputDir, 'control-plane.json'), `${JSON.stringify(spec, null, 2)}\n`)

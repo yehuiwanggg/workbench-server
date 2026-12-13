@@ -14,6 +14,7 @@ import { createDatabase, migrate, type DbHandle } from './db/index.js'
 import { loadOrCreateSigningKey } from './signing.js'
 import { verifyAccessToken } from './auth/tokens.js'
 import { ApiError, errors } from './errors.js'
+import { decorateOpenApi } from './openapi.js'
 import { authRoutes } from './routes/auth.js'
 import { workbenchRoutes } from './routes/workbenches.js'
 import { pairingRoutes } from './routes/pairing.js'
@@ -133,20 +134,18 @@ export async function buildApp(options: {
       return reply.code(error.statusCode).send(toErrorBody(error, request.id))
     }
     if ((error as { statusCode?: number }).statusCode === 429) {
-      return reply.code(429).send({
-        error: { code: 'rate_limited', message: '请求过于频繁，请稍后再试', retryable: true, requestId: request.id },
-      })
+      const apiError = errors.tooMany('rate_limited', '请求过于频繁，请稍后再试')
+      return reply.code(apiError.statusCode).send(toErrorBody(apiError, request.id))
     }
     request.log.error({ err: error }, 'unhandled error')
     const apiError = errors.internal()
     return reply.code(500).send(toErrorBody(apiError, request.id))
   })
 
-  app.setNotFoundHandler((request, reply) =>
-    reply.code(404).send({
-      error: { code: 'not_found', message: '接口不存在', retryable: false, requestId: request.id },
-    }),
-  )
+  app.setNotFoundHandler((request, reply) => {
+    const apiError = errors.notFound('接口不存在')
+    return reply.code(apiError.statusCode).send(toErrorBody(apiError, request.id))
+  })
 
   app.get('/health', async () => ({
     ok: true,
@@ -162,7 +161,7 @@ export async function buildApp(options: {
   await app.register(relayRoutes, { prefix: '/cp/v1' })
   await app.register(releaseRoutes, { prefix: '/cp/v1' })
 
-  app.get('/openapi.json', async () => app.swagger())
+  app.get('/openapi.json', async () => decorateOpenApi(app.swagger()))
 
   await app.ready()
 

@@ -1852,6 +1852,12 @@
                                     "null"
                                   ]
                                 },
+                                "changelog": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
                                 "publishedAt": {
                                   "type": [
                                     "string",
@@ -1868,6 +1874,7 @@
                                 "fileName",
                                 "fileSize",
                                 "sha256",
+                                "changelog",
                                 "publishedAt",
                                 "downloadUrl"
                               ],

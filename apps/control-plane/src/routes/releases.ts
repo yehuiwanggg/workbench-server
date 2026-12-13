@@ -15,6 +15,7 @@ const wgtSchema = z.object({
   fileName: z.string().trim().regex(/^[A-Za-z0-9._-]+\.wgt$/i, '资源包文件名不合法'),
   fileSize: z.number().int().positive().optional(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+  changelog: z.array(z.string().trim().min(1).max(200)).max(10).default([]),
   publishedAt: z.string().datetime().optional(),
 })
 
@@ -86,6 +87,7 @@ export const releaseRoutes: FastifyPluginAsyncZod = async (app) => {
                   fileName: z.string(),
                   fileSize: z.number().int().nullable(),
                   sha256: z.string().nullable(),
+                  changelog: z.array(z.string()),
                   publishedAt: z.string().nullable(),
                   downloadUrl: z.string(),
                 })
@@ -125,6 +127,7 @@ export const releaseRoutes: FastifyPluginAsyncZod = async (app) => {
             fileName: manifest.wgt.fileName,
             fileSize: manifest.wgt.fileSize ?? info.size,
             sha256: manifest.wgt.sha256 ?? null,
+            changelog: manifest.wgt.changelog,
             publishedAt: manifest.wgt.publishedAt ?? info.mtime.toISOString(),
             downloadUrl: `${base}${downloadPath(appId, platform, manifest.wgt.fileName)}`,
           }

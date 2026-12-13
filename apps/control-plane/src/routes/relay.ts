@@ -75,6 +75,8 @@ export const relayRoutes: FastifyPluginAsyncZod = async (app) => {
   app.all(
     '/gateway/:workbenchId/*',
     {
+      // 网关允许 32 MB 的附件 JSON；中继必须放行同样的体积，否则图片/文件走中继必 413。
+      bodyLimit: 36 * 1024 * 1024,
       config: { rateLimit: { max: 600, timeWindow: '1 minute' } },
       schema: {
         tags: ['relay'],

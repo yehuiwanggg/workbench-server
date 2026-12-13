@@ -47,6 +47,37 @@ CP_ACCESS_SECRET=<至少 24 位随机串> DATABASE_URL=postgres://... \
 | POST | `/cp/v1/pair/confirm` | Bearer | 手机确认配对，换取 2 分钟 `pairingGrant` |
 | GET | `/cp/v1/devices` | Bearer | 设备列表及授权工作台 |
 | DELETE | `/cp/v1/devices/:id` | Bearer | 吊销设备 |
+| GET | `/cp/v1/apps/:appId/releases/latest?platform=android` | 无 | App 最新版本与下载地址 |
+| GET | `/cp/v1/apps/:appId/releases/:platform/:fileName` | 无 | 下载 App 安装包 |
+
+## App 安装包发布
+
+安装包放在 `CP_RELEASE_DIR` 指定的固定目录（默认 `./releases`；当前 ECS 生产环境为 `/www/workbench/releases`），按 appId/platform 分目录：
+
+```text
+releases/
+  __UNI__99DA4AF/
+    android/
+      latest.json
+      __UNI__99DA4AF__20261213000000.apk
+```
+
+`latest.json` 示例：
+
+```json
+{
+  "versionCode": 101,
+  "versionName": "0.1.1",
+  "fileName": "__UNI__99DA4AF__20261213000000.apk",
+  "minSupportedVersionCode": 100,
+  "sha256": "<64 位 SHA256，可选>",
+  "changelog": ["修复登录跳转"],
+  "force": false,
+  "publishedAt": "2026-12-13T00:00:00.000Z"
+}
+```
+
+上传新包后覆盖 `latest.json` 即可；`versionCode` 必须严格递增。Android 覆盖安装要求后续包使用与旧包相同的签名证书。
 
 完整 OpenAPI：`GET /openapi.json`，或 `corepack pnpm openapi` 重新生成到 `openapi/control-plane.json`。
 

@@ -2,6 +2,9 @@ node_modules/
 dist/
 coverage/
 .data/
+releases/*
+!releases/README.md
+apps/control-plane/releases/
 *.log
 .env
 .env.*

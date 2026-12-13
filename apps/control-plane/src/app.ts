@@ -19,6 +19,7 @@ import { workbenchRoutes } from './routes/workbenches.js'
 import { pairingRoutes } from './routes/pairing.js'
 import { jwksRoutes } from './routes/jwks.js'
 import { relayRoutes } from './routes/relay.js'
+import { releaseRoutes } from './routes/releases.js'
 import { WorkbenchRelay } from './relay.js'
 import './types.js'
 
@@ -156,6 +157,7 @@ export async function buildApp(options: {
   await app.register(pairingRoutes, { prefix: '/cp/v1' })
   await app.register(jwksRoutes, { prefix: '/cp/v1' })
   await app.register(relayRoutes, { prefix: '/cp/v1' })
+  await app.register(releaseRoutes, { prefix: '/cp/v1' })
 
   app.get('/openapi.json', async () => app.swagger())
 

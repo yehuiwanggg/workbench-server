@@ -19,6 +19,8 @@ export type AppConfig = {
   rateLimitMax: number
   /** 允许跨域的来源，逗号分隔；默认只放行本机 H5 调试端口，生产按需配置。 */
   corsOrigins: string
+  /** App 安装包与 latest.json 的固定根目录。 */
+  releaseDir: string
   logLevel: string
 }
 
@@ -50,6 +52,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     corsOrigins:
       env.CP_CORS_ORIGINS ??
       'http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5174,http://localhost:5174',
+    // 默认放在控制面进程工作目录下的 releases；生产建议显式设置绝对路径。
+    releaseDir: env.CP_RELEASE_DIR ?? path.resolve(process.cwd(), 'releases'),
     logLevel: env.CP_LOG_LEVEL ?? 'info',
   }
 }

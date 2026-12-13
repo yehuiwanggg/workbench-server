@@ -461,6 +461,11 @@
                   "version": {
                     "type": "string",
                     "maxLength": 32
+                  },
+                  "gatewayUrl": {
+                    "type": "string",
+                    "maxLength": 300,
+                    "format": "uri"
                   }
                 },
                 "required": [
@@ -495,6 +500,12 @@
                             "null"
                           ]
                         },
+                        "gatewayUrl": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "online": {
                           "type": "boolean"
                         },
@@ -512,6 +523,7 @@
                         "id",
                         "name",
                         "version",
+                        "gatewayUrl",
                         "online",
                         "lastSeenAt",
                         "createdAt"
@@ -559,6 +571,12 @@
                               "null"
                             ]
                           },
+                          "gatewayUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "online": {
                             "type": "boolean"
                           },
@@ -576,6 +594,7 @@
                           "id",
                           "name",
                           "version",
+                          "gatewayUrl",
                           "online",
                           "lastSeenAt",
                           "createdAt"
@@ -611,6 +630,11 @@
                   "version": {
                     "type": "string",
                     "maxLength": 32
+                  },
+                  "gatewayUrl": {
+                    "type": "string",
+                    "maxLength": 300,
+                    "format": "uri"
                   }
                 }
               }
@@ -810,7 +834,7 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "pairingId": {
+                  "workbenchId": {
                     "type": "string",
                     "minLength": 1
                   },
@@ -856,7 +880,7 @@
                   }
                 },
                 "required": [
-                  "pairingId",
+                  "workbenchId",
                   "code",
                   "deviceName",
                   "devicePublicKey"
@@ -887,11 +911,156 @@
                         },
                         "name": {
                           "type": "string"
+                        },
+                        "gatewayUrl": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "gatewayUrl"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "device": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "id",
                         "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "pairingGrant",
+                    "grantExpiresIn",
+                    "workbench",
+                    "device",
+                    "scopes"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cp/v1/pair/confirm-code": {
+      "post": {
+        "summary": "手机仅凭配对码确认（自动匹配账号下的工作台）",
+        "tags": [
+          "pairing"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^\\d{6}$"
+                  },
+                  "deviceName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32
+                  },
+                  "devicePublicKey": {
+                    "type": "object",
+                    "properties": {
+                      "kty": {
+                        "type": "string",
+                        "enum": [
+                          "EC"
+                        ]
+                      },
+                      "crv": {
+                        "type": "string",
+                        "enum": [
+                          "P-256"
+                        ]
+                      },
+                      "x": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "y": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kty",
+                      "crv",
+                      "x",
+                      "y"
+                    ]
+                  }
+                },
+                "required": [
+                  "code",
+                  "deviceName",
+                  "devicePublicKey"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "pairingGrant": {
+                      "type": "string"
+                    },
+                    "grantExpiresIn": {
+                      "type": "number"
+                    },
+                    "workbench": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "gatewayUrl": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "gatewayUrl"
                       ],
                       "additionalProperties": false
                     },
@@ -1038,6 +1207,669 @@
         ],
         "responses": {
           "204": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/cp/v1/jwks": {
+      "get": {
+        "summary": "控制面验签公钥（网关校验配对凭证用）",
+        "tags": [
+          "auth"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "keys": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kty": {
+                            "type": "string"
+                          },
+                          "crv": {
+                            "type": "string"
+                          },
+                          "x": {
+                            "type": "string"
+                          },
+                          "kid": {
+                            "type": "string"
+                          },
+                          "use": {
+                            "type": "string"
+                          },
+                          "alg": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kty",
+                          "kid",
+                          "use",
+                          "alg"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "keys"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cp/v1/relay/poll": {
+      "post": {
+        "summary": "桌面端长轮询待转发的网关请求",
+        "tags": [
+          "relay"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "waitMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 60000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "requests": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "method": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string"
+                          },
+                          "headers": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {
+                              "type": "string"
+                            }
+                          },
+                          "body": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "method",
+                          "path",
+                          "headers",
+                          "body"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "requests"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cp/v1/relay/result": {
+      "post": {
+        "summary": "桌面端回传网关响应",
+        "tags": [
+          "relay"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "headers": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "body": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "status",
+                  "headers",
+                  "body"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "accepted": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "accepted"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cp/v1/gateway/{workbenchId}/{*}": {
+      "get": {
+        "summary": "手机经中继访问工作台网关",
+        "tags": [
+          "relay"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workbenchId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "*",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      },
+      "head": {
+        "summary": "手机经中继访问工作台网关",
+        "tags": [
+          "relay"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workbenchId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "*",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      },
+      "trace": {
+        "summary": "手机经中继访问工作台网关",
+        "tags": [
+          "relay"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workbenchId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "*",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      },
+      "delete": {
+        "summary": "手机经中继访问工作台网关",
+        "tags": [
+          "relay"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workbenchId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "*",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      },
+      "options": {
+        "summary": "手机经中继访问工作台网关",
+        "tags": [
+          "relay"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workbenchId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "*",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      },
+      "patch": {
+        "summary": "手机经中继访问工作台网关",
+        "tags": [
+          "relay"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workbenchId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "*",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      },
+      "put": {
+        "summary": "手机经中继访问工作台网关",
+        "tags": [
+          "relay"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workbenchId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "*",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      },
+      "post": {
+        "summary": "手机经中继访问工作台网关",
+        "tags": [
+          "relay"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workbenchId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "*",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      },
+      "query": {
+        "summary": "手机经中继访问工作台网关",
+        "tags": [
+          "relay"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workbenchId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "*",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/cp/v1/apps/{appId}/releases/latest": {
+      "get": {
+        "summary": "查询 App 最新版本（无需登录）",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "default": "android",
+              "type": "string",
+              "enum": [
+                "android",
+                "ios"
+              ]
+            },
+            "in": "query",
+            "name": "platform",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            },
+            "in": "path",
+            "name": "appId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "release": {
+                      "type": "object",
+                      "properties": {
+                        "appId": {
+                          "type": "string"
+                        },
+                        "platform": {
+                          "type": "string",
+                          "enum": [
+                            "android",
+                            "ios"
+                          ]
+                        },
+                        "versionCode": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "versionName": {
+                          "type": "string"
+                        },
+                        "minSupportedVersionCode": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "fileName": {
+                          "type": "string"
+                        },
+                        "fileSize": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "sha256": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "changelog": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "force": {
+                          "type": "boolean"
+                        },
+                        "publishedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "downloadUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "appId",
+                        "platform",
+                        "versionCode",
+                        "versionName",
+                        "minSupportedVersionCode",
+                        "fileName",
+                        "fileSize",
+                        "sha256",
+                        "changelog",
+                        "force",
+                        "publishedAt",
+                        "downloadUrl"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "release"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cp/v1/apps/{appId}/releases/{platform}/{fileName}": {
+      "get": {
+        "summary": "下载 App 安装包",
+        "tags": [
+          "releases"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            },
+            "in": "path",
+            "name": "appId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "android",
+                "ios"
+              ]
+            },
+            "in": "path",
+            "name": "platform",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]+\\.(apk|ipa)$"
+            },
+            "in": "path",
+            "name": "fileName",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
             "description": "Default Response"
           }
         }

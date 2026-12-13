@@ -390,4 +390,95 @@ describe('control plane', () => {
       await client.built.close()
     }
   })
+
+  it('登录后免码绑定自己的工作台（重装/换机恢复）', async () => {
+    const client = await createClient()
+    try {
+      const session = await client.register('henry')
+      const keys = await workbenchKeys()
+      const registered = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/workbenches',
+        headers: client.auth(session.accessToken),
+        payload: { name: 'PC', publicKey: keys.publicKey, secret: keys.secret },
+      })
+      const workbench = registered.json().workbench
+      const phoneKeys = await workbenchKeys()
+
+      const first = await client.app.inject({
+        method: 'POST',
+        url: `/cp/v1/workbenches/${workbench.id}/bind`,
+        headers: client.auth(session.accessToken),
+        payload: { deviceName: 'Pixel 9', devicePublicKey: phoneKeys.publicKey },
+      })
+      expect(first.statusCode).toBe(200)
+      const bound = first.json()
+      expect(bound.pairingGrant.split('.')).toHaveLength(3)
+      expect(bound.workbench).toMatchObject({ id: workbench.id, name: 'PC' })
+      expect(bound.scopes).toContain('sessions:read')
+
+      // 同一设备重复绑定复用设备与授权，不产生重复记录
+      const again = await client.app.inject({
+        method: 'POST',
+        url: `/cp/v1/workbenches/${workbench.id}/bind`,
+        headers: client.auth(session.accessToken),
+        payload: { deviceName: 'Pixel 9', devicePublicKey: phoneKeys.publicKey },
+      })
+      expect(again.statusCode).toBe(200)
+      expect(again.json().device.id).toBe(bound.device.id)
+      const devices = await client.app.inject({
+        method: 'GET',
+        url: '/cp/v1/devices',
+        headers: client.auth(session.accessToken),
+      })
+      expect(devices.json().devices).toHaveLength(1)
+      expect(devices.json().devices[0].workbenches).toEqual([
+        expect.objectContaining({ id: workbench.id }),
+      ])
+
+      // 设备被吊销后重新登录绑定，要恢复授权而不是返回空工作台列表
+      await client.app.inject({
+        method: 'DELETE',
+        url: `/cp/v1/devices/${bound.device.id}`,
+        headers: client.auth(session.accessToken),
+      })
+      const restored = await client.app.inject({
+        method: 'POST',
+        url: `/cp/v1/workbenches/${workbench.id}/bind`,
+        headers: client.auth(session.accessToken),
+        payload: { deviceName: 'Pixel 9', devicePublicKey: phoneKeys.publicKey },
+      })
+      expect(restored.statusCode).toBe(200)
+      const devicesAfter = await client.app.inject({
+        method: 'GET',
+        url: '/cp/v1/devices',
+        headers: client.auth(session.accessToken),
+      })
+      expect(devicesAfter.json().devices[0]).toMatchObject({
+        revoked: false,
+        workbenches: [expect.objectContaining({ id: workbench.id })],
+      })
+
+      // 别的账号不能绑定我的工作台，且不能通过状态码探测工作台是否存在
+      const other = await client.register('ivan')
+      const foreign = await client.app.inject({
+        method: 'POST',
+        url: `/cp/v1/workbenches/${workbench.id}/bind`,
+        headers: client.auth(other.accessToken),
+        payload: { deviceName: 'Other', devicePublicKey: (await workbenchKeys()).publicKey },
+      })
+      expect(foreign.statusCode).toBe(404)
+      expect(foreign.json().error.code).toBe('not_found')
+
+      // 未登录不能绑定
+      const anonymous = await client.app.inject({
+        method: 'POST',
+        url: `/cp/v1/workbenches/${workbench.id}/bind`,
+        payload: { deviceName: 'Anon', devicePublicKey: (await workbenchKeys()).publicKey },
+      })
+      expect(anonymous.statusCode).toBe(401)
+    } finally {
+      await client.built.close()
+    }
+  })
 })

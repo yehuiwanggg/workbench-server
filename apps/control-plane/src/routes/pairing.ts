@@ -33,31 +33,26 @@ function pairingCodeHash(pairingId: string, code: string): string {
   return sha256(`${pairingId}:${code}`)
 }
 
+type DeviceJwk = z.infer<typeof deviceJwkSchema>
+
 /**
- * 配对确认的公共落库：设备建档/恢复、授权、签发 pairingGrant、标记配对已确认。
- * 两条入口（手机已知工作台 / 只拿到 6 位码）共用，避免授权逻辑分叉后两边不一致。
+ * 设备建档 + 授权 + 签发 pairingGrant 的公共落库。
+ * 配对码确认和「登录后免码恢复绑定」两条入口共用，避免授权逻辑分叉后两边不一致。
  */
-async function finalizePairing(
+async function authorizeDevice(
   app: Parameters<FastifyPluginAsyncZod>[0],
   input: {
     userId: string
-    pairing: typeof pairings.$inferSelect
+    workbench: typeof workbenches.$inferSelect
     deviceName: string
-    devicePublicKey: z.infer<typeof deviceJwkSchema>
+    devicePublicKey: DeviceJwk
+    /** 写进 pairingGrant 的会话标识：配对码用 pairingId，免码绑定用一次性 id。 */
+    pairId: string
   },
 ) {
-  const { userId, pairing, deviceName, devicePublicKey } = input
+  const { userId, workbench, deviceName, devicePublicKey, pairId } = input
   const publicKeyJson = JSON.stringify(devicePublicKey)
-  // 一次性配对码：先用带 status='pending' 条件的原子更新抢占，
-  // 并发确认时只有一个请求能抢到，避免同一个码换出多台设备。
-  const claimed = await app.db
-    .update(pairings)
-    .set({ status: 'confirmed', confirmedAt: new Date() })
-    .where(and(eq(pairings.id, pairing.id), eq(pairings.status, 'pending')))
-    .returning({ id: pairings.id })
-  if (claimed.length === 0) {
-    throw errors.conflict('pair_already_used', '配对码已被使用或已过期')
-  }
+  // 同一台手机重复配对/重新绑定同一账号时复用设备记录，避免设备列表里堆重复项。
   const existingDevices = await app.db
     .select()
     .from(devices)
@@ -65,6 +60,7 @@ async function finalizePairing(
     .limit(1)
   let deviceId = existingDevices[0]?.id
   if (deviceId) {
+    // 被吊销过的设备重新绑定要恢复可用状态，否则手机拿到 grant 也连不上网关。
     await app.db
       .update(devices)
       .set({ name: deviceName, revokedAt: null, lastSeenAt: new Date() })
@@ -80,11 +76,11 @@ async function finalizePairing(
     })
   }
 
-  // 同一设备重复配对同一工作台时复用授权，避免出现两条重复记录
+  // 同一设备重复授权同一工作台时复用授权，避免出现两条重复记录
   const grantRows = await app.db
     .select()
     .from(grants)
-    .where(and(eq(grants.deviceId, deviceId), eq(grants.workbenchId, pairing.workbenchId)))
+    .where(and(eq(grants.deviceId, deviceId), eq(grants.workbenchId, workbench.id)))
     .limit(1)
   if (grantRows[0]) {
     await app.db
@@ -95,38 +91,18 @@ async function finalizePairing(
     await app.db.insert(grants).values({
       id: newId('grant'),
       deviceId,
-      workbenchId: pairing.workbenchId,
+      workbenchId: workbench.id,
       scopes: DEFAULT_SCOPES,
     })
   }
 
-  const workbenchRows = await app.db
-    .select()
-    .from(workbenches)
-    .where(eq(workbenches.id, pairing.workbenchId))
-    .limit(1)
-  const workbench = workbenchRows[0]
-  if (!workbench) throw errors.notFound('工作台不存在')
-
   const pairingGrant = await app.signing.signPairingGrant({
     issuer: app.appConfig.issuer,
-    audience: pairing.workbenchId,
+    audience: workbench.id,
     subject: deviceId,
-    pairId: pairing.id,
+    pairId,
     devicePublicKey: publicKeyJson,
     ttlSeconds: app.appConfig.pairingGrantTtlSeconds,
-  })
-
-  await app.db
-    .update(pairings)
-    .set({ deviceId })
-    .where(eq(pairings.id, pairing.id))
-  await writeAudit(app.db, {
-    actorId: userId,
-    action: 'pairing.confirm',
-    targetType: 'workbench',
-    targetId: pairing.workbenchId,
-    meta: { deviceId, pairingId: pairing.id },
   })
 
   // 优先下发工作台自己上报的公网网关（隧道）地址：手机连它时能走网关的 SSE 推送，
@@ -147,6 +123,62 @@ async function finalizePairing(
     device: { id: deviceId, name: deviceName },
     scopes: DEFAULT_SCOPES,
   }
+}
+
+/**
+ * 配对确认的公共落库：一次性抢占配对码、授权设备、标记配对已确认。
+ * 两条入口（手机已知工作台 / 只拿到 6 位码）共用。
+ */
+async function finalizePairing(
+  app: Parameters<FastifyPluginAsyncZod>[0],
+  input: {
+    userId: string
+    pairing: typeof pairings.$inferSelect
+    deviceName: string
+    devicePublicKey: DeviceJwk
+  },
+) {
+  const { userId, pairing, deviceName, devicePublicKey } = input
+  // 一次性配对码：先用带 status='pending' 条件的原子更新抢占，
+  // 并发确认时只有一个请求能抢到，避免同一个码换出多台设备。
+  const claimed = await app.db
+    .update(pairings)
+    .set({ status: 'confirmed', confirmedAt: new Date() })
+    .where(and(eq(pairings.id, pairing.id), eq(pairings.status, 'pending')))
+    .returning({ id: pairings.id })
+  if (claimed.length === 0) {
+    throw errors.conflict('pair_already_used', '配对码已被使用或已过期')
+  }
+
+  const workbenchRows = await app.db
+    .select()
+    .from(workbenches)
+    .where(eq(workbenches.id, pairing.workbenchId))
+    .limit(1)
+  const workbench = workbenchRows[0]
+  if (!workbench) throw errors.notFound('工作台不存在')
+
+  const result = await authorizeDevice(app, {
+    userId,
+    workbench,
+    deviceName,
+    devicePublicKey,
+    pairId: pairing.id,
+  })
+
+  await app.db
+    .update(pairings)
+    .set({ deviceId: result.device.id })
+    .where(eq(pairings.id, pairing.id))
+  await writeAudit(app.db, {
+    actorId: userId,
+    action: 'pairing.confirm',
+    targetType: 'workbench',
+    targetId: pairing.workbenchId,
+    meta: { deviceId: result.device.id, pairingId: pairing.id },
+  })
+
+  return result
 }
 
 export const pairingRoutes: FastifyPluginAsyncZod = async (app) => {
@@ -408,6 +440,74 @@ export const pairingRoutes: FastifyPluginAsyncZod = async (app) => {
       }
 
       return finalizePairing(app, { userId, pairing: matched, deviceName, devicePublicKey })
+    },
+  )
+
+  app.post(
+    '/workbenches/:id/bind',
+    {
+      preHandler: [app.requireAuth],
+      // 登录后免码绑定等于用账号令牌换工作台授权，必须比普通读接口更严地限流，
+      // 避免账号令牌泄露后被用来批量枚举/绑定。
+      config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
+      schema: {
+        tags: ['pairing'],
+        summary: '登录后免配对码绑定自己账号下的工作台（重装/换机恢复）',
+        params: z.object({ id: z.string() }),
+        body: z.object({
+          deviceName: z.string().trim().min(1).max(32),
+          devicePublicKey: deviceJwkSchema,
+        }),
+        response: {
+          200: z.object({
+            pairingGrant: z.string(),
+            grantExpiresIn: z.number(),
+            workbench: z.object({
+              id: z.string(),
+              name: z.string(),
+              gatewayUrl: z.string().nullable(),
+              relayGatewayUrl: z.string().nullable(),
+            }),
+            device: z.object({ id: z.string(), name: z.string() }),
+            scopes: z.array(z.string()),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const userId = request.auth!.userId
+      const { deviceName, devicePublicKey } = request.body
+      try {
+        await importJWK(devicePublicKey, 'ES256')
+      } catch {
+        throw errors.invalidRequest('设备公钥格式不正确')
+      }
+
+      // 只允许绑定自己账号下的工作台：别人的工作台一律按不存在处理，避免泄露 id 是否存在。
+      const rows = await app.db
+        .select()
+        .from(workbenches)
+        .where(and(eq(workbenches.id, request.params.id), eq(workbenches.userId, userId)))
+        .limit(1)
+      const workbench = rows[0]
+      if (!workbench) throw errors.notFound('工作台不存在')
+
+      const result = await authorizeDevice(app, {
+        userId,
+        workbench,
+        deviceName,
+        devicePublicKey,
+        // 免码绑定没有配对记录，用一次性 id 充当 grant 里的会话标识。
+        pairId: `bind-${newId('bind')}`,
+      })
+      await writeAudit(app.db, {
+        actorId: userId,
+        action: 'device.bind',
+        targetType: 'workbench',
+        targetId: workbench.id,
+        meta: { deviceId: result.device.id },
+      })
+      return result
     },
   )
 

@@ -1116,6 +1116,156 @@
         }
       }
     },
+    "/cp/v1/workbenches/{id}/bind": {
+      "post": {
+        "summary": "登录后免配对码绑定自己账号下的工作台（重装/换机恢复）",
+        "tags": [
+          "pairing"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "deviceName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32
+                  },
+                  "devicePublicKey": {
+                    "type": "object",
+                    "properties": {
+                      "kty": {
+                        "type": "string",
+                        "enum": [
+                          "EC"
+                        ]
+                      },
+                      "crv": {
+                        "type": "string",
+                        "enum": [
+                          "P-256"
+                        ]
+                      },
+                      "x": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "y": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kty",
+                      "crv",
+                      "x",
+                      "y"
+                    ]
+                  }
+                },
+                "required": [
+                  "deviceName",
+                  "devicePublicKey"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "pairingGrant": {
+                      "type": "string"
+                    },
+                    "grantExpiresIn": {
+                      "type": "number"
+                    },
+                    "workbench": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "gatewayUrl": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "relayGatewayUrl": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "gatewayUrl",
+                        "relayGatewayUrl"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "device": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "pairingGrant",
+                    "grantExpiresIn",
+                    "workbench",
+                    "device",
+                    "scopes"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/cp/v1/devices": {
       "get": {
         "summary": "我的设备列表（含授权工作台）",

@@ -38,8 +38,22 @@ interface Waiter {
 }
 
 interface PendingRequest {
+  workbenchId: string
   resolve: (response: RelayResponse) => void
   timer: NodeJS.Timeout
+}
+
+/** 队列满时立即回 503，避免被丢弃的请求让手机白等满超时。 */
+function busyResponse(id: string): RelayResponse {
+  const body = JSON.stringify({
+    error: { code: 'workbench_busy', message: '工作台排队已满，请稍后重试', retryable: true },
+  })
+  return {
+    id,
+    status: 503,
+    headers: { 'content-type': 'application/json; charset=utf-8' },
+    body: Buffer.from(body, 'utf8').toString('base64'),
+  }
 }
 
 const MAX_QUEUED_PER_WORKBENCH = 50
@@ -65,7 +79,7 @@ export class WorkbenchRelay {
         this.pending.delete(id)
         resolveTimeout(resolve)
       }, timeoutMs)
-      this.pending.set(id, { resolve, timer })
+      this.pending.set(id, { workbenchId, resolve, timer })
 
       const full: RelayRequest = { ...request, id }
       const waiter = this.takeWaiter(workbenchId)
@@ -75,8 +89,13 @@ export class WorkbenchRelay {
         return
       }
       const queue = this.queues.get(workbenchId) ?? []
-      // 队列无限增长会把内存吃满；满了就丢最旧的，交给它的超时兜底。
-      if (queue.length >= MAX_QUEUED_PER_WORKBENCH) queue.shift()
+      // 队列无限增长会把内存吃满；满了直接回忙碌，不静默丢弃让手机干等。
+      if (queue.length >= MAX_QUEUED_PER_WORKBENCH) {
+        clearTimeout(timer)
+        this.pending.delete(id)
+        resolve(busyResponse(id))
+        return
+      }
       queue.push(full)
       this.queues.set(workbenchId, queue)
     })
@@ -86,7 +105,9 @@ export class WorkbenchRelay {
   poll(workbenchId: string, waitMs: number): Promise<RelayRequest[]> {
     this.lastPollAt.set(workbenchId, Date.now())
 
-    const queued = (this.queues.get(workbenchId) ?? []).splice(0, 4)
+    const queue = this.queues.get(workbenchId) ?? []
+    const queued = queue.splice(0, 4)
+    if (queue.length === 0) this.queues.delete(workbenchId)
     if (queued.length > 0) return Promise.resolve(queued)
 
     return new Promise<RelayRequest[]>((resolve) => {
@@ -104,9 +125,10 @@ export class WorkbenchRelay {
   }
 
   /** 桌面端回传执行结果；找不到对应请求说明已超时，直接丢弃。 */
-  complete(response: RelayResponse): boolean {
+  complete(workbenchId: string, response: RelayResponse): boolean {
     const pending = this.pending.get(response.id)
-    if (!pending) return false
+    // 只有最初入队的那台工作台能回传结果，防止跨工作台响应注入。
+    if (!pending || pending.workbenchId !== workbenchId) return false
     clearTimeout(pending.timer)
     this.pending.delete(response.id)
     pending.resolve(response)

@@ -66,7 +66,7 @@ export const relayRoutes: FastifyPluginAsyncZod = async (app) => {
     async (request) => {
       const { workbenchId, secret } = workbenchAuth(request.headers)
       await assertWorkbenchSecret(app, workbenchId, secret)
-      return { ok: true, accepted: app.relay.complete(request.body) }
+      return { ok: true, accepted: app.relay.complete(workbenchId, request.body) }
     },
   )
 

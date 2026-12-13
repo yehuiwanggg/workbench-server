@@ -48,6 +48,16 @@ async function finalizePairing(
 ) {
   const { userId, pairing, deviceName, devicePublicKey } = input
   const publicKeyJson = JSON.stringify(devicePublicKey)
+  // 一次性配对码：先用带 status='pending' 条件的原子更新抢占，
+  // 并发确认时只有一个请求能抢到，避免同一个码换出多台设备。
+  const claimed = await app.db
+    .update(pairings)
+    .set({ status: 'confirmed', confirmedAt: new Date() })
+    .where(and(eq(pairings.id, pairing.id), eq(pairings.status, 'pending')))
+    .returning({ id: pairings.id })
+  if (claimed.length === 0) {
+    throw errors.conflict('pair_already_used', '配对码已被使用或已过期')
+  }
   const existingDevices = await app.db
     .select()
     .from(devices)
@@ -109,7 +119,7 @@ async function finalizePairing(
 
   await app.db
     .update(pairings)
-    .set({ status: 'confirmed', deviceId, confirmedAt: new Date() })
+    .set({ deviceId })
     .where(eq(pairings.id, pairing.id))
   await writeAudit(app.db, {
     actorId: userId,

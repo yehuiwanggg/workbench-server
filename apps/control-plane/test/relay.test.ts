@@ -38,6 +38,26 @@ async function setup() {
 }
 
 describe('工作台中继', () => {
+  it('只有入队的工作台能回传结果', async () => {
+    const relay = new WorkbenchRelay()
+    const pending = relay.enqueue('wb1', { method: 'GET', path: '/x', headers: {}, body: null }, 50)
+    const request = (await relay.poll('wb1', 10))[0]!
+    const forged = { id: request.id, status: 200, headers: {}, body: null }
+    expect(relay.complete('wb2', forged)).toBe(false)
+    expect(relay.complete('wb1', forged)).toBe(true)
+    expect((await pending).status).toBe(200)
+  })
+
+  it('队列满时直接回 503 忙碌，不静默丢弃', async () => {
+    const relay = new WorkbenchRelay()
+    const request = { method: 'GET', path: '/x', headers: {}, body: null }
+    const waiting = []
+    for (let index = 0; index < 50; index += 1) waiting.push(relay.enqueue('wb1', request, 5))
+    const overflow = await relay.enqueue('wb1', request, 5)
+    expect(overflow.status).toBe(503)
+    await Promise.all(waiting)
+  })
+
   it('中继地址按工作台拼出控制面路径', () => {
     expect(relayGatewayUrl('http://cp.example:8790', 'wb_abc')).toBe(
       'http://cp.example:8790/cp/v1/gateway/wb_abc/remote-gateway',

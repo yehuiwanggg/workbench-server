@@ -1,11 +1,14 @@
 import { buildApp } from './app.js'
 import { loadConfig } from './config.js'
 
-// 本地开发直接读 .env（不存在则忽略）；生产环境变量由宿主注入
-try {
-  process.loadEnvFile()
-} catch {
-  // 没有 .env 是正常情况
+// 本地开发直接读 .env（不存在则忽略）；生产只认宿主注入的环境变量，
+// 避免部署目录里遗留的开发 .env 覆盖真实配置。
+if (process.env.NODE_ENV !== 'production') {
+  try {
+    process.loadEnvFile()
+  } catch {
+    // 没有 .env 是正常情况
+  }
 }
 
 const config = loadConfig()

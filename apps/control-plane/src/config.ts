@@ -29,10 +29,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (!Number.isSafeInteger(port) || port <= 0) throw new Error('CP_PORT 必须是正整数')
 
   const isProduction = env.NODE_ENV === 'production'
-  const accessSecret =
-    env.CP_ACCESS_SECRET ?? (isProduction ? '' : 'dev-only-access-secret-change-me')
+  // 开发兜底密钥只允许显式开启，避免 NODE_ENV 漏配时静默使用公开字符串。
+  const accessSecret = env.CP_ACCESS_SECRET
+    ?? (env.CP_ALLOW_DEV_SECRET === '1' ? 'dev-only-access-secret-change-me' : '')
+  if (accessSecret === '') {
+    throw new Error('缺少 CP_ACCESS_SECRET：必须显式配置（本地开发可设 CP_ALLOW_DEV_SECRET=1）')
+  }
   if (accessSecret.length < 24) {
     throw new Error('CP_ACCESS_SECRET 必须至少 24 个字符（生产环境不允许使用默认值）')
+  }
+  // 生产缺库会静默落到本地 PGlite 空库，首个注册者成 admin；宁可启动失败。
+  if (isProduction && !env.DATABASE_URL) {
+    throw new Error('生产环境必须配置 DATABASE_URL（不会自动使用本地 PGlite）')
   }
 
   return {
@@ -43,12 +51,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     databaseUrl: env.DATABASE_URL || undefined,
     dataDir: env.CP_DATA_DIR ?? path.resolve(process.cwd(), '.data/pglite'),
     accessSecret,
-    accessTtlSeconds: Number(env.CP_ACCESS_TTL ?? 15 * 60),
-    refreshTtlDays: Number(env.CP_REFRESH_TTL_DAYS ?? 30),
-    pairingCodeTtlSeconds: Number(env.CP_PAIRING_CODE_TTL ?? 5 * 60),
-    pairingGrantTtlSeconds: Number(env.CP_PAIRING_GRANT_TTL ?? 2 * 60),
-    workbenchOnlineWindowSeconds: Number(env.CP_WORKBENCH_ONLINE_WINDOW ?? 90),
-    rateLimitMax: Number(env.CP_RATE_LIMIT_MAX ?? 120),
+    accessTtlSeconds: intEnv(env.CP_ACCESS_TTL, 15 * 60, 'CP_ACCESS_TTL'),
+    refreshTtlDays: intEnv(env.CP_REFRESH_TTL_DAYS, 30, 'CP_REFRESH_TTL_DAYS'),
+    pairingCodeTtlSeconds: intEnv(env.CP_PAIRING_CODE_TTL, 5 * 60, 'CP_PAIRING_CODE_TTL'),
+    pairingGrantTtlSeconds: intEnv(env.CP_PAIRING_GRANT_TTL, 2 * 60, 'CP_PAIRING_GRANT_TTL'),
+    workbenchOnlineWindowSeconds: intEnv(env.CP_WORKBENCH_ONLINE_WINDOW, 90, 'CP_WORKBENCH_ONLINE_WINDOW'),
+    rateLimitMax: intEnv(env.CP_RATE_LIMIT_MAX, 120, 'CP_RATE_LIMIT_MAX', 0),
     corsOrigins:
       env.CP_CORS_ORIGINS ??
       'http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5174,http://localhost:5174',
@@ -56,4 +64,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     releaseDir: env.CP_RELEASE_DIR ?? path.resolve(process.cwd(), 'releases'),
     logLevel: env.CP_LOG_LEVEL ?? 'info',
   }
+}
+
+/** 数值环境变量统一校验：NaN/负数/0 不允许静默通过，失败在启动期暴露。 */
+function intEnv(raw: string | undefined, fallback: number, name: string, min = 1): number {
+  if (raw === undefined || raw === '') return fallback
+  const value = Number(raw)
+  if (!Number.isSafeInteger(value) || value < min) {
+    throw new Error(`${name} 必须是 >= ${min} 的整数`)
+  }
+  return value
 }

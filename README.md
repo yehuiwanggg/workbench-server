@@ -24,9 +24,13 @@ corepack pnpm dev
 
 ```bash
 corepack pnpm build
-CP_ACCESS_SECRET=<至少 24 位随机串> DATABASE_URL=postgres://... \
+NODE_ENV=production \
+CP_ACCESS_SECRET=<至少 24 位随机串> \
+DATABASE_URL=postgres://... \
   node apps/control-plane/dist/server.js
 ```
+
+生产环境**不会**读取目录里的 `.env`，也**不允许**缺 `CP_ACCESS_SECRET` 或 `DATABASE_URL` 启动（缺失直接退出，避免公开兜底密钥或静默落到本地 PGlite 空库）。本地开发如果暂时不想配密钥，可以显式设 `CP_ALLOW_DEV_SECRET=1` 使用开发兜底值。
 
 ## 接口
 

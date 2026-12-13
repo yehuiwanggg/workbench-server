@@ -39,8 +39,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error('CP_ACCESS_SECRET 必须至少 24 个字符（生产环境不允许使用默认值）')
   }
   // 生产缺库会静默落到本地 PGlite 空库，首个注册者成 admin；宁可启动失败。
-  if (isProduction && !env.DATABASE_URL) {
-    throw new Error('生产环境必须配置 DATABASE_URL（不会自动使用本地 PGlite）')
+  // 单机部署（如 ECS）确实使用 PGlite 时，必须显式设置 CP_ALLOW_PGLITE=1 才放行。
+  const allowPglite = env.CP_ALLOW_PGLITE === '1' || env.CP_ALLOW_PGLITE === 'true'
+  if (isProduction && !env.DATABASE_URL && !allowPglite) {
+    throw new Error('生产环境必须配置 DATABASE_URL（单机 PGlite 部署需显式设置 CP_ALLOW_PGLITE=1）')
   }
 
   return {

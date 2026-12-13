@@ -19,6 +19,17 @@ describe('loadConfig 启动期校验', () => {
     ).toThrow(/DATABASE_URL/)
   })
 
+  it('生产单机 PGlite 部署需显式 CP_ALLOW_PGLITE=1', () => {
+    expect(() =>
+      loadConfig({
+        NODE_ENV: 'production',
+        CP_ACCESS_SECRET: SECRET,
+        CP_ALLOW_PGLITE: '1',
+        CP_DATA_DIR: '/data/pglite',
+      } as NodeJS.ProcessEnv),
+    ).not.toThrow()
+  })
+
   it('数值环境变量非法时在启动期报错', () => {
     expect(() =>
       loadConfig({ CP_ACCESS_SECRET: SECRET, CP_ACCESS_TTL: 'abc' } as NodeJS.ProcessEnv),

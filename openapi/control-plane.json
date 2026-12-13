@@ -917,12 +917,19 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "relayGatewayUrl": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
                         "id",
                         "name",
-                        "gatewayUrl"
+                        "gatewayUrl",
+                        "relayGatewayUrl"
                       ],
                       "additionalProperties": false
                     },
@@ -1055,12 +1062,19 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "relayGatewayUrl": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
                         "id",
                         "name",
-                        "gatewayUrl"
+                        "gatewayUrl",
+                        "relayGatewayUrl"
                       ],
                       "additionalProperties": false
                     },
@@ -1800,6 +1814,69 @@
                         },
                         "downloadUrl": {
                           "type": "string"
+                        },
+                        "wgt": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "versionCode": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "versionName": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "fileName": {
+                                  "type": "string"
+                                },
+                                "fileSize": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "sha256": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "publishedAt": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "downloadUrl": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "versionCode",
+                                "versionName",
+                                "fileName",
+                                "fileSize",
+                                "sha256",
+                                "publishedAt",
+                                "downloadUrl"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -1814,7 +1891,8 @@
                         "changelog",
                         "force",
                         "publishedAt",
-                        "downloadUrl"
+                        "downloadUrl",
+                        "wgt"
                       ],
                       "additionalProperties": false
                     }
@@ -1861,7 +1939,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[A-Za-z0-9._-]+\\.(apk|ipa)$"
+              "pattern": "^[A-Za-z0-9._-]+\\.(apk|ipa|wgt)$"
             },
             "in": "path",
             "name": "fileName",

@@ -77,9 +77,18 @@ releases/
   "sha256": "<64 位 SHA256，可选>",
   "changelog": ["修复登录跳转"],
   "force": false,
-  "publishedAt": "2026-12-13T00:00:00.000Z"
+  "publishedAt": "2026-12-13T00:00:00.000Z",
+  "wgt": {
+    "versionCode": 102,
+    "versionName": "0.1.2",
+    "fileName": "__UNI__99DA4AF__20261213120000.wgt",
+    "sha256": "<64 位 SHA256，可选>",
+    "publishedAt": "2026-12-13T12:00:00.000Z"
+  }
 }
 ```
+
+`wgt` 是可选的**资源包热更新**：只改 JS/CSS、不用重新出 APK 时，用 HBuilderX 的「制作应用 wgt 包」（本地操作，不消耗云打包次数）生成 `.wgt`，和 APK 放在同一目录，并在 `latest.json` 里登记。App 在 `wgt.versionCode` 高于当前 APK 版本、且没应用过这个版本时提示更新，下载后 `plus.runtime.install` 安装并自动重启。APK 升级到不低于 `wgt.versionCode` 后，旧资源包会自动失效。
 
 上传新包后覆盖 `latest.json` 即可；`versionCode` 必须严格递增。Android 覆盖安装要求后续包使用与旧包相同的签名证书。
 

@@ -21,6 +21,10 @@ async function createReleaseApp(manifest: Record<string, unknown> | null) {
     if (typeof manifest.fileName === 'string') {
       await writeFile(path.join(platformDir, manifest.fileName), Buffer.from('fake-apk'))
     }
+    const wgt = manifest.wgt as { fileName?: unknown } | undefined
+    if (wgt && typeof wgt.fileName === 'string') {
+      await writeFile(path.join(platformDir, wgt.fileName), Buffer.from('fake-wgt'))
+    }
   }
   const built = await buildApp({
     config: {
@@ -90,6 +94,45 @@ describe('App 版本发布接口', () => {
       expect(response.statusCode).toBe(200)
       expect(response.headers['content-type']).toContain('application/vnd.android.package-archive')
       expect(response.rawPayload.toString()).toBe('fake-apk')
+    } finally {
+      await built.close()
+    }
+  })
+
+  it('清单带热更新资源包时返回 wgt 地址并可下载', async () => {
+    const built = await createReleaseApp({
+      versionCode: 115,
+      versionName: '0.1.15',
+      fileName: '__UNI__99DA4AF__20261213000000.apk',
+      changelog: [],
+      force: false,
+      wgt: {
+        versionCode: 116,
+        fileName: '__UNI__99DA4AF__20261213120000.wgt',
+        sha256: 'b'.repeat(64),
+      },
+    })
+    try {
+      const response = await built.app.inject({
+        method: 'GET',
+        url: '/cp/v1/apps/__UNI__99DA4AF/releases/latest?platform=android',
+      })
+      expect(response.statusCode).toBe(200)
+      const release = response.json().release
+      expect(release.wgt).toMatchObject({
+        versionCode: 116,
+        fileName: '__UNI__99DA4AF__20261213120000.wgt',
+        sha256: 'b'.repeat(64),
+      })
+      expect(release.wgt.downloadUrl).toContain('/__UNI__99DA4AF__20261213120000.wgt')
+
+      const download = await built.app.inject({
+        method: 'GET',
+        url: '/cp/v1/apps/__UNI__99DA4AF/releases/android/__UNI__99DA4AF__20261213120000.wgt',
+      })
+      expect(download.statusCode).toBe(200)
+      expect(download.headers['content-type']).toContain('application/octet-stream')
+      expect(download.rawPayload.toString()).toBe('fake-wgt')
     } finally {
       await built.close()
     }

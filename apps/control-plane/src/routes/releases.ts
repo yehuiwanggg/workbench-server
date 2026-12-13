@@ -8,6 +8,16 @@ import { errors } from '../errors.js'
 const appIdSchema = z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/, 'appId 不合法')
 const platformSchema = z.enum(['android', 'ios'])
 
+const wgtSchema = z.object({
+  /** 资源包自身的版本；仅当高于手机 APK 的 versionCode 时才应用。 */
+  versionCode: z.number().int().positive(),
+  versionName: z.string().trim().min(1).max(32).optional(),
+  fileName: z.string().trim().regex(/^[A-Za-z0-9._-]+\.wgt$/i, '资源包文件名不合法'),
+  fileSize: z.number().int().positive().optional(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+  publishedAt: z.string().datetime().optional(),
+})
+
 const latestManifestSchema = z.object({
   versionCode: z.number().int().positive(),
   versionName: z.string().trim().min(1).max(32),
@@ -20,6 +30,8 @@ const latestManifestSchema = z.object({
   changelog: z.array(z.string().trim().min(1).max(200)).max(20).default([]),
   force: z.boolean().default(false),
   publishedAt: z.string().datetime().optional(),
+  /** 可选的热更新资源包：只改 JS/CSS 时不必重新出 APK。 */
+  wgt: wgtSchema.optional(),
 })
 
 type LatestManifest = z.infer<typeof latestManifestSchema>
@@ -67,6 +79,17 @@ export const releaseRoutes: FastifyPluginAsyncZod = async (app) => {
               force: z.boolean(),
               publishedAt: z.string().nullable(),
               downloadUrl: z.string(),
+              wgt: z
+                .object({
+                  versionCode: z.number().int(),
+                  versionName: z.string().nullable(),
+                  fileName: z.string(),
+                  fileSize: z.number().int().nullable(),
+                  sha256: z.string().nullable(),
+                  publishedAt: z.string().nullable(),
+                  downloadUrl: z.string(),
+                })
+                .nullable(),
             }),
           }),
         },
@@ -91,6 +114,25 @@ export const releaseRoutes: FastifyPluginAsyncZod = async (app) => {
       }
 
       const base = app.appConfig.publicUrl.replace(/\/+$/, '')
+      let wgt = null
+      if (manifest.wgt) {
+        const wgtPath = path.join(app.appConfig.releaseDir, appId, platform, manifest.wgt.fileName)
+        try {
+          const info = await stat(wgtPath)
+          wgt = {
+            versionCode: manifest.wgt.versionCode,
+            versionName: manifest.wgt.versionName ?? null,
+            fileName: manifest.wgt.fileName,
+            fileSize: manifest.wgt.fileSize ?? info.size,
+            sha256: manifest.wgt.sha256 ?? null,
+            publishedAt: manifest.wgt.publishedAt ?? info.mtime.toISOString(),
+            downloadUrl: `${base}${downloadPath(appId, platform, manifest.wgt.fileName)}`,
+          }
+        } catch {
+          // 清单登记了资源包但文件丢了：忽略 wgt，APK 更新仍然可用。
+          wgt = null
+        }
+      }
       return {
         release: {
           appId,
@@ -105,6 +147,7 @@ export const releaseRoutes: FastifyPluginAsyncZod = async (app) => {
           force: manifest.force,
           publishedAt,
           downloadUrl: `${base}${downloadPath(appId, platform, manifest.fileName)}`,
+          wgt,
         },
       }
     },
@@ -119,15 +162,16 @@ export const releaseRoutes: FastifyPluginAsyncZod = async (app) => {
         params: z.object({
           appId: appIdSchema,
           platform: platformSchema,
-          fileName: z.string().regex(/^[A-Za-z0-9._-]+\.(apk|ipa)$/i, '文件名不合法'),
+          fileName: z.string().regex(/^[A-Za-z0-9._-]+\.(apk|ipa|wgt)$/i, '文件名不合法'),
         }),
       },
     },
     async (request, reply) => {
       const { appId, platform, fileName } = request.params
       const manifest = await readLatestManifest(app.appConfig.releaseDir, appId, platform)
-      // 只允许下载清单登记的当前文件，避免任意路径下载。
-      if (!manifest || manifest.fileName !== fileName) throw errors.notFound('安装包不存在')
+      // 只允许下载清单登记的当前 APK/资源包，避免任意路径下载。
+      const allowed = manifest !== null && (manifest.fileName === fileName || manifest.wgt?.fileName === fileName)
+      if (!allowed) throw errors.notFound('安装包不存在')
 
       const filePath = path.join(app.appConfig.releaseDir, appId, platform, fileName)
       let info
@@ -140,7 +184,9 @@ export const releaseRoutes: FastifyPluginAsyncZod = async (app) => {
       reply
         .header(
           'content-type',
-          platform === 'android' ? 'application/vnd.android.package-archive' : 'application/octet-stream',
+          platform === 'android' && fileName.toLowerCase().endsWith('.apk')
+            ? 'application/vnd.android.package-archive'
+            : 'application/octet-stream',
         )
         .header('content-length', String(info.size))
         .header('content-disposition', `attachment; filename="${fileName}"`)

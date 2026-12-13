@@ -85,6 +85,9 @@ export async function buildApp(options: {
     await app.register(rateLimit, {
       max: config.rateLimitMax,
       timeWindow: '1 minute',
+      // 健康检查会被负载均衡/监控高频探测，不能和业务请求共用每分钟额度，
+      // 否则探活本身就会把额度打满，用户请求全部 429。
+      allowList: (request) => (request.raw.url ?? '').split('?')[0] === '/health',
       errorResponseBuilder: (request) => ({
         statusCode: 429,
         error: {

@@ -481,4 +481,25 @@ describe('control plane', () => {
       await client.built.close()
     }
   })
+
+  it('健康检查不占用限流额度，业务接口仍然限流', async () => {
+    const built = await buildApp({ config: { ...config, rateLimitMax: 2 } })
+    try {
+      for (let index = 0; index < 6; index += 1) {
+        const health = await built.app.inject({ method: 'GET', url: '/health' })
+        expect(health.statusCode).toBe(200)
+      }
+      let limited = false
+      for (let index = 0; index < 6; index += 1) {
+        const response = await built.app.inject({ method: 'GET', url: '/cp/v1/workbenches' })
+        if (response.statusCode === 429) {
+          limited = true
+          break
+        }
+      }
+      expect(limited).toBe(true)
+    } finally {
+      await built.close()
+    }
+  })
 })

@@ -6,13 +6,25 @@ import { assertWorkbenchSecret } from './workbench-auth.js'
 import type { RelayRequest } from './relay.js'
 
 const frameSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('head'), id: z.string(), status: z.number().int().min(200).max(599), sse: z.boolean() }),
+  z.object({
+    type: z.literal('head'),
+    id: z.string(),
+    status: z.number().int().min(200).max(599),
+    sse: z.boolean(),
+    /** 桌面端网关返回的真实内容类型；附件/下载不能一律按 JSON 回。 */
+    contentType: z.string().max(200).optional(),
+  }),
   z.object({ type: z.literal('data'), id: z.string(), body: z.string().max(90_000) }),
   z.object({ type: z.literal('end'), id: z.string() }),
   z.object({ type: z.literal('error'), id: z.string() }),
 ])
 type Frame = z.infer<typeof frameSchema>
 type Pending = { receive(frame: Frame): void; fail(status: number): void }
+
+/** 只放行标准 mime 类型，桌面端被攻破也不能往手机响应里塞任意头。 */
+function safeContentType(value: string | undefined): string {
+  return value && /^[\w.+-]+\/[\w.+-]+(?:\s*;[^,\r\n]*)?$/.test(value) ? value : 'application/json; charset=utf-8'
+}
 
 // 每个连接拥有独立的请求表。换连接时只关闭旧请求，绝不重放已发送的写操作。
 export class RelayPeer {
@@ -87,7 +99,7 @@ export class RelayPeer {
         if (frame.type === 'head') {
           if (res.headersSent || (frame.sse && !follow)) return fail(502)
           res.writeHead(frame.status, {
-            'content-type': frame.sse ? 'text/event-stream; charset=utf-8' : 'application/json; charset=utf-8',
+            'content-type': frame.sse ? 'text/event-stream; charset=utf-8' : safeContentType(frame.contentType),
             'cache-control': 'no-store, no-transform',
             'x-accel-buffering': 'no',
           })

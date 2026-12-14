@@ -168,8 +168,14 @@ describe('工作台中继', () => {
         const frame = JSON.parse(raw.toString())
         messages.push(frame)
         if (frame.type === 'request') {
-          ws.send(JSON.stringify({ type: 'head', id: frame.id, status: 200, sse: true }))
-          ws.send(JSON.stringify({ type: 'data', id: frame.id, body: Buffer.from('data: first\n\n').toString('base64') }))
+          if (frame.path.endsWith('/follow')) {
+            ws.send(JSON.stringify({ type: 'head', id: frame.id, status: 200, sse: true }))
+            ws.send(JSON.stringify({ type: 'data', id: frame.id, body: Buffer.from('data: first\n\n').toString('base64') }))
+          } else {
+            ws.send(JSON.stringify({ type: 'head', id: frame.id, status: 200, sse: false, contentType: 'image/png' }))
+            ws.send(JSON.stringify({ type: 'data', id: frame.id, body: Buffer.from([0x89, 0x50]).toString('base64') }))
+            ws.send(JSON.stringify({ type: 'end', id: frame.id }))
+          }
         }
       })
       const response = await fetch(url + path, { signal: AbortSignal.timeout(3000) })
@@ -179,6 +185,12 @@ describe('工作台中继', () => {
       expect(new TextDecoder().decode((await reader.read()).value)).toBe('data: first\n\n')
       expect(messages[0]?.path).toBe('/remote-gateway/sessions/one/follow')
       await reader.cancel()
+      // 附件/下载必须保留网关给的内容类型，不能一律按 JSON 回。
+      const file = await fetch(`${url}/cp/v1/gateway/${workbenchId}/remote-gateway/files/a.png`, {
+        signal: AbortSignal.timeout(3000),
+      })
+      expect(file.headers.get('content-type')).toBe('image/png')
+      expect(Buffer.from(await file.arrayBuffer())).toEqual(Buffer.from([0x89, 0x50]))
       await waitFor(() => messages.some((m) => m.type === 'cancel' && m.id === messages[0]?.id))
       const replacement = connect(secret)
       await once(replacement, 'open')

@@ -1,5 +1,5 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, gt, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 import { users, orgs, memberships, refreshTokens } from '../db/schema.js'
 import { hashPassword, verifyPassword } from '../auth/secret.js'
@@ -48,8 +48,8 @@ function publicUser(user: UserRow, personalOrgId: string | null) {
   }
 }
 
-async function personalOrgOf(app: Parameters<FastifyPluginAsyncZod>[0], userId: string) {
-  const rows = await app.db
+async function personalOrgOf(app: Parameters<FastifyPluginAsyncZod>[0], userId: string, db = app.db) {
+  const rows = await db
     .select({ orgId: orgs.id })
     .from(orgs)
     .where(and(eq(orgs.ownerId, userId), eq(orgs.type, 'personal')))
@@ -65,6 +65,7 @@ async function issueSession(
   app: Parameters<FastifyPluginAsyncZod>[0],
   user: UserRow,
   deviceLabel: string | null,
+  db = app.db,
 ): Promise<{ accessToken: string; refreshToken: string; expiresIn: number }> {
   const config = app.appConfig
   const { token: accessToken, expiresIn } = await signAccessToken({
@@ -76,7 +77,7 @@ async function issueSession(
   })
   const refreshToken = randomToken(32)
   const expiresAt = new Date(Date.now() + config.refreshTtlDays * 24 * 3600 * 1000)
-  await app.db.insert(refreshTokens).values({
+  await db.insert(refreshTokens).values({
     id: newId('rt'),
     userId: user.id,
     tokenHash: sha256(refreshToken),
@@ -212,23 +213,19 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (request) => {
       const tokenHash = sha256(request.body.refreshToken)
-      const rows = await app.db
-        .select()
-        .from(refreshTokens)
-        .where(and(eq(refreshTokens.tokenHash, tokenHash), isNull(refreshTokens.revokedAt)))
-        .limit(1)
-      const existing = rows[0]
-      if (!existing || existing.expiresAt.getTime() <= Date.now()) {
-        throw errors.unauthorized('登录已过期，请重新登录')
-      }
-      await app.db.update(refreshTokens).set({ revokedAt: new Date() }).where(eq(refreshTokens.id, existing.id))
-      const userRows = await app.db.select().from(users).where(eq(users.id, existing.userId)).limit(1)
-      const user = userRows[0]
-      if (!user || user.status !== 'active') throw errors.unauthorized('账号不可用')
-
-      const orgId = await personalOrgOf(app, user.id)
-      const session = await issueSession(app, user, existing.deviceLabel)
-      return { user: publicUser(user, orgId), ...session }
+      return app.db.transaction(async (tx) => {
+        const now = new Date()
+        const [existing] = await tx.update(refreshTokens)
+          .set({ revokedAt: now })
+          .where(and(eq(refreshTokens.tokenHash, tokenHash), isNull(refreshTokens.revokedAt), gt(refreshTokens.expiresAt, now)))
+          .returning()
+        if (!existing) throw errors.unauthorized('登录已过期，请重新登录')
+        const [user] = await tx.select().from(users).where(eq(users.id, existing.userId)).limit(1)
+        if (!user || user.status !== 'active') throw errors.unauthorized('账号不可用')
+        const orgId = await personalOrgOf(app, user.id, tx)
+        const session = await issueSession(app, user, existing.deviceLabel, tx)
+        return { user: publicUser(user, orgId), ...session }
+      })
     },
   )
 

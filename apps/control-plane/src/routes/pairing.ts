@@ -1,5 +1,5 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
-import { and, desc, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm'
 import { importJWK } from 'jose'
 import { randomInt } from 'node:crypto'
 import { z } from 'zod'
@@ -56,14 +56,14 @@ async function authorizeDevice(
   const existingDevices = await app.db
     .select()
     .from(devices)
-    .where(and(eq(devices.userId, userId), eq(devices.publicKey, publicKeyJson)))
+    .where(and(eq(devices.userId, userId), eq(devices.publicKey, publicKeyJson), isNull(devices.revokedAt)))
     .limit(1)
   let deviceId = existingDevices[0]?.id
   if (deviceId) {
-    // 被吊销过的设备重新绑定要恢复可用状态，否则手机拿到 grant 也连不上网关。
+    // 只复用有效设备。撤销过的设备重新配对时使用新 ID，旧凭据永久失效。
     await app.db
       .update(devices)
-      .set({ name: deviceName, revokedAt: null, lastSeenAt: new Date() })
+      .set({ name: deviceName, lastSeenAt: new Date() })
       .where(eq(devices.id, deviceId))
   } else {
     deviceId = newId('dev')
@@ -581,8 +581,11 @@ export const pairingRoutes: FastifyPluginAsyncZod = async (app) => {
         .where(and(eq(devices.id, request.params.id), eq(devices.userId, userId)))
         .limit(1)
       if (!rows[0]) throw errors.notFound('设备不存在')
-      await app.db.update(devices).set({ revokedAt: new Date() }).where(eq(devices.id, request.params.id))
-      await app.db.update(grants).set({ revokedAt: new Date() }).where(eq(grants.deviceId, request.params.id))
+      await app.db.transaction(async (tx) => {
+        const revokedAt = new Date()
+        await tx.update(devices).set({ revokedAt }).where(eq(devices.id, request.params.id))
+        await tx.update(grants).set({ revokedAt }).where(eq(grants.deviceId, request.params.id))
+      })
       await writeAudit(app.db, {
         actorId: userId,
         action: 'device.revoke',

@@ -137,6 +137,10 @@ describe('control plane', () => {
         payload: { refreshToken: session.refreshToken },
       })
       expect(replay.statusCode).toBe(401)
+      const concurrent = await Promise.all([1, 2].map(() => client.app.inject({
+        method: 'POST', url: '/cp/v1/auth/refresh', payload: { refreshToken: rotated.refreshToken },
+      })))
+      expect(concurrent.map(response => response.statusCode).sort()).toEqual([200, 401])
     } finally {
       await client.built.close()
     }
@@ -259,6 +263,11 @@ describe('control plane', () => {
         headers: client.auth(session.accessToken),
       })
       expect(revoked.statusCode).toBe(204)
+      const pulse = await client.app.inject({
+        method: 'POST', url: `/cp/v1/workbenches/${workbench.id}/heartbeat`,
+        headers: { 'x-workbench-secret': keys.secret }, payload: {},
+      })
+      expect(pulse.json().revokedDeviceIds).toEqual([result.device.id])
 
       const devicesAfter = await client.app.inject({
         method: 'GET',
@@ -454,7 +463,8 @@ describe('control plane', () => {
         url: '/cp/v1/devices',
         headers: client.auth(session.accessToken),
       })
-      expect(devicesAfter.json().devices[0]).toMatchObject({
+      expect(restored.json().device.id).not.toBe(bound.device.id)
+      expect(devicesAfter.json().devices.find((row: { id: string }) => row.id === restored.json().device.id)).toMatchObject({
         revoked: false,
         workbenches: [expect.objectContaining({ id: workbench.id })],
       })
@@ -535,7 +545,7 @@ describe('control plane', () => {
     }
   })
 
-  it('同名工作台重新注册复用原记录并轮换密钥', async () => {
+  it('同一安装实例轮换密钥，同名不同实例保留独立记录', async () => {
     const client = await createClient()
     try {
       const session = await client.register('bob')
@@ -544,7 +554,7 @@ describe('control plane', () => {
         method: 'POST',
         url: '/cp/v1/workbenches',
         headers: client.auth(session.accessToken),
-        payload: { name: 'PC', publicKey: first.publicKey, secret: first.secret },
+        payload: { name: 'PC', installationId: 'e1a646cc-fab0-4b82-bca7-ebfab7fa2588', publicKey: first.publicKey, secret: first.secret },
       })
       expect(created.statusCode).toBe(201)
       const id = created.json().workbench.id
@@ -554,10 +564,16 @@ describe('control plane', () => {
         method: 'POST',
         url: '/cp/v1/workbenches',
         headers: client.auth(session.accessToken),
-        payload: { name: 'PC', publicKey: second.publicKey, secret: second.secret },
+        payload: { name: 'PC', installationId: 'e1a646cc-fab0-4b82-bca7-ebfab7fa2588', publicKey: second.publicKey, secret: second.secret },
       })
       expect(again.statusCode).toBe(201)
       expect(again.json().workbench.id).toBe(id)
+      const other = await client.app.inject({
+        method: 'POST', url: '/cp/v1/workbenches', headers: client.auth(session.accessToken),
+        payload: { name: 'PC', installationId: '645f713f-6d89-46f0-838b-46621300525f',
+          publicKey: first.publicKey, secret: first.secret },
+      })
+      expect(other.json().workbench.id).not.toBe(id)
 
       const newSecret = await client.app.inject({
         method: 'POST',
@@ -579,7 +595,7 @@ describe('control plane', () => {
         url: '/cp/v1/workbenches',
         headers: client.auth(session.accessToken),
       })
-      expect(list.json().workbenches).toHaveLength(1)
+      expect(list.json().workbenches).toHaveLength(2)
     } finally {
       await client.built.close()
     }

@@ -1,10 +1,10 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNotNull, or } from 'drizzle-orm'
 import { importJWK } from 'jose'
 import { z } from 'zod'
-import { workbenches, grants } from '../db/schema.js'
+import { workbenches, grants, devices } from '../db/schema.js'
 import { errors } from '../errors.js'
-import { newId, sha256, constantTimeEqualHex } from '../ids.js'
+import { newId, sha256 } from '../ids.js'
 import { writeAudit } from '../audit.js'
 import { assertWorkbenchSecret } from '../workbench-auth.js'
 
@@ -43,6 +43,7 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
         summary: '注册当前桌面工作台',
         body: z.object({
           name: z.string().trim().min(1).max(32),
+          installationId: z.string().uuid().optional(),
           publicKey: jwkSchema,
           secret: z.string().min(32).max(128),
           version: z.string().trim().max(32).optional(),
@@ -53,7 +54,7 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (request, reply) => {
       const userId = request.auth!.userId
-      const { name, publicKey, secret, version, gatewayUrl } = request.body
+      const { installationId, name, publicKey, secret, version, gatewayUrl } = request.body
       // 先验证公钥是可用的 P-256 公钥，避免把垃圾 JWK 存进库
       try {
         await importJWK(publicKey, 'ES256')
@@ -62,44 +63,30 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
       }
       const now = new Date()
       const secretHash = sha256(secret)
-      // 同一账号下同名工作台视为同一台机器的重新注册：复用原记录并轮换密钥。
-      // 否则本地数据丢失/重装后，每次注册都会多一条同名工作台，手机端无法区分。
-      const [existing] = await app.db
-        .select()
-        .from(workbenches)
-        .where(and(eq(workbenches.userId, userId), eq(workbenches.name, name)))
-        .limit(1)
-      const id = existing?.id ?? newId('wb')
-      if (existing) {
-        await app.db
-          .update(workbenches)
-          .set({
-            publicKey: JSON.stringify(publicKey),
-            secretHash,
-            version: version ?? null,
-            gatewayUrl: gatewayUrl ?? null,
-            lastSeenAt: now,
-          })
-          .where(eq(workbenches.id, id))
-      } else {
-        await app.db.insert(workbenches).values({
-          id,
-          userId,
-          name,
-          publicKey: JSON.stringify(publicKey),
-          secretHash,
-          version: version ?? null,
-          gatewayUrl: gatewayUrl ?? null,
-          lastSeenAt: now,
-          createdAt: now,
-        })
+      // 旧客户端没有实例标识，独立注册，避免同名设备互相轮换凭据。
+      const candidate = newId('wb')
+      const fields = {
+        name,
+        publicKey: JSON.stringify(publicKey),
+        secretHash,
+        version: version ?? null,
+        gatewayUrl: gatewayUrl ?? null,
+        lastSeenAt: now,
       }
+      const [saved] = await app.db.insert(workbenches)
+        .values({ id: candidate, userId, installationId, ...fields, createdAt: now })
+        .onConflictDoUpdate({
+          target: [workbenches.userId, workbenches.installationId],
+          set: fields,
+        })
+        .returning()
+      const id = saved!.id
       await writeAudit(app.db, {
         actorId: userId,
         action: 'workbench.register',
         targetType: 'workbench',
         targetId: id,
-        meta: { name, reused: Boolean(existing) },
+        meta: { name, reused: id !== candidate },
       })
       reply.code(201)
       return {
@@ -110,7 +97,7 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
           gatewayUrl: gatewayUrl ?? null,
           online: true,
           lastSeenAt: now.toISOString(),
-          createdAt: (existing?.createdAt ?? now).toISOString(),
+          createdAt: saved!.createdAt.toISOString(),
         },
       }
     },
@@ -157,7 +144,7 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
           version: z.string().trim().max(32).optional(),
           gatewayUrl: gatewayUrlSchema.optional(),
         }),
-        response: { 200: z.object({ ok: z.boolean(), serverTime: z.string() }) },
+        response: { 200: z.object({ ok: z.boolean(), serverTime: z.string(), revokedDeviceIds: z.array(z.string()) }) },
       },
     },
     async (request) => {
@@ -175,7 +162,10 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
           gatewayUrl: request.body.gatewayUrl ?? workbench.gatewayUrl,
         })
         .where(eq(workbenches.id, workbench.id))
-      return { ok: true, serverTime: new Date().toISOString() }
+      const revoked = await app.db.select({ id: grants.deviceId }).from(grants)
+        .innerJoin(devices, eq(devices.id, grants.deviceId))
+        .where(and(eq(grants.workbenchId, workbench.id), or(isNotNull(grants.revokedAt), isNotNull(devices.revokedAt))))
+      return { ok: true, serverTime: new Date().toISOString(), revokedDeviceIds: revoked.map(row => row.id) }
     },
   )
 

@@ -55,6 +55,12 @@ export const relayRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post(
     '/relay/result',
     {
+      // 网关 JSON 在回传时还会再编码一层 Base64。
+      bodyLimit: 48 * 1024 * 1024,
+      onRequest: async (request) => {
+        const { workbenchId, secret } = workbenchAuth(request.headers)
+        await assertWorkbenchSecret(app, workbenchId, secret)
+      },
       config: { rateLimit: { max: 1200, timeWindow: '1 minute' } },
       schema: {
         tags: ['relay'],
@@ -64,8 +70,7 @@ export const relayRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (request) => {
-      const { workbenchId, secret } = workbenchAuth(request.headers)
-      await assertWorkbenchSecret(app, workbenchId, secret)
+      const { workbenchId } = workbenchAuth(request.headers)
       return { ok: true, accepted: app.relay.complete(workbenchId, request.body) }
     },
   )

@@ -114,7 +114,8 @@ describe('工作台中继', () => {
       // 桌面端要拿手机的设备令牌去验，中继必须原样带过去
       expect(requests[0]!.headers.authorization).toBe('Bearer device-token')
 
-      const body = Buffer.from(JSON.stringify({ ok: true })).toString('base64')
+      const image = Buffer.alloc(800 * 1024, 42).toString('base64')
+      const body = Buffer.from(JSON.stringify({ ok: true, image })).toString('base64')
       const accepted = await built.app.inject({
         method: 'POST',
         url: '/cp/v1/relay/result',
@@ -126,7 +127,7 @@ describe('工作台中继', () => {
 
       const phone = await phonePromise
       expect(phone.statusCode).toBe(200)
-      expect(phone.json()).toEqual({ ok: true })
+      expect(phone.json()).toEqual({ ok: true, image })
     } finally {
       await built.close()
     }

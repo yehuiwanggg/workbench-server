@@ -524,6 +524,11 @@
                     "minLength": 1,
                     "maxLength": 32
                   },
+                  "installationId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
                   "publicKey": {
                     "type": "object",
                     "properties": {
@@ -786,11 +791,18 @@
                     },
                     "serverTime": {
                       "type": "string"
+                    },
+                    "revokedDeviceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
                     "ok",
-                    "serverTime"
+                    "serverTime",
+                    "revokedDeviceIds"
                   ],
                   "additionalProperties": false
                 }

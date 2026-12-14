@@ -63,6 +63,7 @@ export const workbenches = pgTable(
     userId: text('user_id').notNull(),
     name: text('name').notNull(),
     publicKey: text('public_key').notNull(),
+    installationId: text('installation_id'),
     secretHash: text('secret_hash').notNull(),
     version: text('version'),
     // 手机配对后直连这个地址的网关；工作台注册/心跳时上报，用户不再手填。
@@ -70,7 +71,10 @@ export const workbenches = pgTable(
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('workbenches_user_idx').on(table.userId)],
+  (table) => [
+    index('workbenches_user_idx').on(table.userId),
+    uniqueIndex('workbenches_user_installation_uq').on(table.userId, table.installationId),
+  ],
 )
 
 export const devices = pgTable(

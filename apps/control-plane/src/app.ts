@@ -72,6 +72,7 @@ export async function buildApp(options: {
   // 中继状态放进程内存：控制面多实例部署时手机请求会被路由到没有该工作台长轮询的实例，
   // 所以 P1 只支持单实例；要扩容得换成共享队列（Redis 之类）。
   app.decorate('relay', new WorkbenchRelay())
+  app.relay.sockets.attach(app)
 
   const requireAuth = async (request: FastifyRequest, _reply: FastifyReply): Promise<void> => {
     const header = request.headers.authorization
@@ -193,8 +194,16 @@ export async function buildApp(options: {
     handle,
     config,
     close: async () => {
-      await app.close()
-      await handle.close()
+      // 取消 SSE 后客户端可能预建一条尚未发送 HTTP 请求的连接，Node 的
+      // closeIdleConnections 不会总是回收它。关闭时给在途请求留下宽限期。
+      const deadline = setTimeout(() => app.server.closeAllConnections(), 5_000)
+      deadline.unref()
+      try {
+        await app.close()
+        await handle.close()
+      } finally {
+        clearTimeout(deadline)
+      }
     },
   }
 }

@@ -386,7 +386,7 @@ describe('control plane', () => {
         payload: { name: 'PC', publicKey: keys.publicKey, secret: keys.secret },
       })
       const workbench = registered.json().workbench
-      // 心跳把公网网关地址带上来，配对结果里必须能取到，手机才不用手填地址。
+      // 旧桌面端上报的直连地址不能覆盖中继。
       const gatewayUrl = 'http://192.168.1.20:8791/remote-gateway'
       const beat = await client.app.inject({
         method: 'POST',
@@ -423,8 +423,7 @@ describe('control plane', () => {
       expect(confirmed.json().workbench).toMatchObject({
         id: workbench.id,
         name: 'PC',
-        // 心跳上报了隧道地址时优先下发它，手机可以直连网关走 SSE；中继地址留作回退。
-        gatewayUrl,
+        gatewayUrl: `http://127.0.0.1:8790/cp/v1/gateway/${workbench.id}/remote-gateway`,
         relayGatewayUrl: `http://127.0.0.1:8790/cp/v1/gateway/${workbench.id}/remote-gateway`,
       })
       expect(confirmed.json().pairingGrant.split('.')).toHaveLength(3)
@@ -659,6 +658,17 @@ describe('control plane', () => {
           publicKey: first.publicKey, secret: first.secret },
       })
       expect(other.json().workbench.id).not.toBe(id)
+      await client.app.relay.poll(id, 0)
+      const listing = await client.app.inject({
+        method: 'GET', url: '/cp/v1/workbenches', headers: client.auth(session.accessToken),
+      })
+      const otherId = other.json().workbench.id
+      expect(listing.json().workbenches).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id, online: true, relayOnline: true,
+          gatewayUrl: `http://127.0.0.1:8790/cp/v1/gateway/${id}/remote-gateway` }),
+        expect.objectContaining({ id: otherId, online: true, relayOnline: false,
+          gatewayUrl: `http://127.0.0.1:8790/cp/v1/gateway/${otherId}/remote-gateway` }),
+      ]))
 
       const newSecret = await client.app.inject({
         method: 'POST',

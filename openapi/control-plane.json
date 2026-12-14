@@ -616,6 +616,9 @@
                         "online": {
                           "type": "boolean"
                         },
+                        "relayOnline": {
+                          "type": "boolean"
+                        },
                         "lastSeenAt": {
                           "type": [
                             "string",
@@ -632,6 +635,7 @@
                         "version",
                         "gatewayUrl",
                         "online",
+                        "relayOnline",
                         "lastSeenAt",
                         "createdAt"
                       ],
@@ -697,6 +701,9 @@
                           "online": {
                             "type": "boolean"
                           },
+                          "relayOnline": {
+                            "type": "boolean"
+                          },
                           "lastSeenAt": {
                             "type": [
                               "string",
@@ -713,6 +720,7 @@
                           "version",
                           "gatewayUrl",
                           "online",
+                          "relayOnline",
                           "lastSeenAt",
                           "createdAt"
                         ],
@@ -1038,11 +1046,11 @@
                       },
                       "x": {
                         "type": "string",
-                        "minLength": 1
+                        "pattern": "^[A-Za-z0-9_-]{43}$"
                       },
                       "y": {
                         "type": "string",
-                        "minLength": 1
+                        "pattern": "^[A-Za-z0-9_-]{43}$"
                       }
                     },
                     "required": [
@@ -1194,11 +1202,11 @@
                       },
                       "x": {
                         "type": "string",
-                        "minLength": 1
+                        "pattern": "^[A-Za-z0-9_-]{43}$"
                       },
                       "y": {
                         "type": "string",
-                        "minLength": 1
+                        "pattern": "^[A-Za-z0-9_-]{43}$"
                       }
                     },
                     "required": [
@@ -1345,11 +1353,11 @@
                       },
                       "x": {
                         "type": "string",
-                        "minLength": 1
+                        "pattern": "^[A-Za-z0-9_-]{43}$"
                       },
                       "y": {
                         "type": "string",
-                        "minLength": 1
+                        "pattern": "^[A-Za-z0-9_-]{43}$"
                       }
                     },
                     "required": [

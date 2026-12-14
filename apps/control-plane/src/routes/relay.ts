@@ -44,10 +44,13 @@ export const relayRoutes: FastifyPluginAsyncZod = async (app) => {
         response: { 200: z.object({ requests: z.array(relayRequestSchema) }) },
       },
     },
-    async (request) => {
+    async (request, reply) => {
       const { workbenchId, secret } = workbenchAuth(request.headers)
       await assertWorkbenchSecret(app, workbenchId, secret)
-      const requests = await app.relay.poll(workbenchId, request.body.waitMs ?? 20_000)
+      const controller = new AbortController()
+      if (reply.raw.destroyed) return { requests: [] }
+      reply.raw.once('close', () => controller.abort())
+      const requests = await app.relay.poll(workbenchId, request.body.waitMs ?? 20_000, controller.signal)
       return { requests }
     },
   )
@@ -91,7 +94,7 @@ export const relayRoutes: FastifyPluginAsyncZod = async (app) => {
     async (request, reply) => {
       const workbenchId = (request.params as { workbenchId: string }).workbenchId
       const exists = await app.db
-        .select({ id: workbenches.id })
+        .select({ id: workbenches.id, secretHash: workbenches.secretHash })
         .from(workbenches)
         .where(eq(workbenches.id, workbenchId))
         .limit(1)
@@ -113,6 +116,16 @@ export const relayRoutes: FastifyPluginAsyncZod = async (app) => {
         path: `/${wildcard}${query}`,
         headers: forwardedHeaders(request.headers),
         body: encodeBody(request.body),
+      }
+
+      const peer = app.relay.sockets.peers.get(workbenchId)
+      if (peer && peer.secretHash === exists[0]!.secretHash) {
+        peer.forward(relayRequest, reply)
+        return reply
+      }
+      if (peer) app.relay.sockets.disconnect(workbenchId)
+      if (request.method === 'GET' && wildcard.endsWith('/follow')) {
+        return reply.code(503).send({ error: { code: 'stream_unavailable', message: '当前连接仅支持轮询' } })
       }
 
       let response: RelayResponse

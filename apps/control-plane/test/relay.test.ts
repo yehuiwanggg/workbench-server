@@ -1,3 +1,5 @@
+import WebSocket from 'ws'
+import { once } from 'node:events'
 import { describe, expect, it } from 'vitest'
 import { generateKeyPair, exportJWK } from 'jose'
 import { randomBytes } from 'node:crypto'
@@ -147,6 +149,51 @@ describe('工作台中继', () => {
       await built.close()
     }
   })
+
+  it('WebSocket 校验身份、先推送 SSE 分片、手机离开后取消且可降级', async () => {
+    const { built, workbenchId, secret } = await setup()
+    const { app } = built
+    const url = await app.listen({ port: 0, host: '127.0.0.1' })
+    const connect = (key: string) => new WebSocket(url.replace('http:', 'ws:') + '/cp/v1/relay/ws', {
+      headers: { 'x-workbench-id': workbenchId, 'x-workbench-secret': key },
+    })
+    const path = `/cp/v1/gateway/${workbenchId}/remote-gateway/sessions/one/follow`
+    try {
+      const bad = connect('wrong')
+      await expect(once(bad, 'open')).rejects.toThrow('401')
+      const ws = connect(secret)
+      await once(ws, 'open')
+      const messages: Array<{ type: string; id: string; path?: string }> = []
+      ws.on('message', (raw) => {
+        const frame = JSON.parse(raw.toString())
+        messages.push(frame)
+        if (frame.type === 'request') {
+          ws.send(JSON.stringify({ type: 'head', id: frame.id, status: 200, sse: true }))
+          ws.send(JSON.stringify({ type: 'data', id: frame.id, body: Buffer.from('data: first\n\n').toString('base64') }))
+        }
+      })
+      const response = await fetch(url + path, { signal: AbortSignal.timeout(3000) })
+      expect(response.headers.get('content-type')).toContain('text/event-stream')
+      expect(response.headers.get('x-accel-buffering')).toBe('no')
+      const reader = response.body!.getReader()
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe('data: first\n\n')
+      expect(messages[0]?.path).toBe('/remote-gateway/sessions/one/follow')
+      await reader.cancel()
+      await waitFor(() => messages.some((m) => m.type === 'cancel' && m.id === messages[0]?.id))
+      const replacement = connect(secret)
+      await once(replacement, 'open')
+      await waitFor(() => ws.readyState === WebSocket.CLOSED)
+      expect(app.relay.isOnline(workbenchId)).toBe(true)
+      replacement.terminate()
+      await waitFor(() => !app.relay.isOnline(workbenchId))
+      await app.relay.poll(workbenchId, 0)
+      const fallback = await app.inject({ method: 'GET', url: path })
+      expect(fallback.statusCode).toBe(503)
+      expect(fallback.json().error.code).toBe('stream_unavailable')
+    } finally {
+      await built.close()
+    }
+  }, 12_000)
 
   it('中继中心在超时后给手机 504', async () => {
     const relay = new WorkbenchRelay()

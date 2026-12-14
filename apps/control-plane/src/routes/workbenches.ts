@@ -1,3 +1,4 @@
+import { relayGatewayUrl } from '../relay.js'
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { and, eq, isNotNull, or } from 'drizzle-orm'
 import { importJWK } from 'jose'
@@ -21,11 +22,12 @@ const workbenchPublicSchema = z.object({
   version: z.string().nullable(),
   gatewayUrl: z.string().nullable(),
   online: z.boolean(),
+  relayOnline: z.boolean(),
   lastSeenAt: z.string().nullable(),
   createdAt: z.string(),
 })
 
-/** 网关地址只接受 http/https：手机要直连，不能是 file、ws 之类。 */
+/** 兼容旧客户端上报的地址，不将它用于手机路由。 */
 const gatewayUrlSchema = z
   .string()
   .trim()
@@ -81,6 +83,7 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
         })
         .returning()
       const id = saved!.id
+      if (id !== candidate) app.relay.sockets.disconnect(id)
       await writeAudit(app.db, {
         actorId: userId,
         action: 'workbench.register',
@@ -94,7 +97,8 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
           id,
           name,
           version: version ?? null,
-          gatewayUrl: gatewayUrl ?? null,
+          gatewayUrl: relayGatewayUrl(app.appConfig.publicUrl, id),
+          relayOnline: app.relay.isOnline(id),
           online: true,
           lastSeenAt: now.toISOString(),
           createdAt: saved!.createdAt.toISOString(),
@@ -124,7 +128,8 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
           id: row.id,
           name: row.name,
           version: row.version,
-          gatewayUrl: row.gatewayUrl,
+          gatewayUrl: relayGatewayUrl(app.appConfig.publicUrl, row.id),
+          relayOnline: app.relay.isOnline(row.id),
           online: Boolean(row.lastSeenAt && now - row.lastSeenAt.getTime() <= windowMs),
           lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
           createdAt: row.createdAt.toISOString(),
@@ -191,6 +196,7 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
       // 先清授权再删工作台：否则设备列表会留下指向不存在工作台的悬空授权
       await app.db.delete(grants).where(eq(grants.workbenchId, request.params.id))
       await app.db.delete(workbenches).where(eq(workbenches.id, request.params.id))
+      app.relay.sockets.disconnect(request.params.id)
       await writeAudit(app.db, {
         actorId: userId,
         action: 'workbench.remove',

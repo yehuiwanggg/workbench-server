@@ -107,19 +107,15 @@ async function authorizeDevice(
     ttlSeconds: app.appConfig.pairingGrantTtlSeconds,
   })
 
-  // 优先下发工作台自己上报的公网网关（隧道）地址：手机连它时能走网关的 SSE 推送，
-  // 不再按秒轮询；连不上时可用 relayGatewayUrl 回退到控制面中继。
+  // 旧客户端也只收到按工作台隔离的中继地址。
   const relayUrl = relayGatewayUrl(app.appConfig.publicUrl, workbench.id)
-  const reported = typeof workbench.gatewayUrl === 'string' ? workbench.gatewayUrl.trim() : ''
-  const tunnelUrl = /^https?:\/\/[^\s]+$/i.test(reported) ? reported : ''
-
   return {
     pairingGrant,
     grantExpiresIn: app.appConfig.pairingGrantTtlSeconds,
     workbench: {
       id: workbench.id,
       name: workbench.name,
-      gatewayUrl: tunnelUrl !== '' ? tunnelUrl : relayUrl,
+      gatewayUrl: relayUrl,
       relayGatewayUrl: relayUrl,
     },
     device: { id: deviceId, name: deviceName },

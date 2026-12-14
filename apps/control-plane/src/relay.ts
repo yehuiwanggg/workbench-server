@@ -1,10 +1,10 @@
+import { SocketRelay } from './socket-relay.js'
 import { randomUUID } from 'node:crypto'
 
 /**
  * 工作台中继。
  *
- * 桌面端在 NAT 后面，手机无法直接连它，所以由桌面端主动向控制面长轮询"待转发请求"，
- * 执行完再把响应回传，控制面负责把手机请求挂起等待结果。
+ * 桌面端主动建立 WebSocket，连接不可用时用下方队列承接 HTTP 长轮询。
  * 这套设计不需要用户开端口、配隧道或安装任何额外工具。
  */
 
@@ -60,13 +60,15 @@ const MAX_QUEUED_PER_WORKBENCH = 50
 const ONLINE_WINDOW_MS = 45_000
 
 export class WorkbenchRelay {
+  readonly sockets = new SocketRelay()
   private readonly queues = new Map<string, RelayRequest[]>()
   private readonly waiters = new Map<string, Waiter[]>()
   private readonly pending = new Map<string, PendingRequest>()
   private readonly lastPollAt = new Map<string, number>()
 
-  /** 桌面端是否还在长轮询（45 秒内有轮询即视为在线）。 */
+  /** WebSocket 活跃或 45 秒内有长轮询。 */
   isOnline(workbenchId: string): boolean {
+    if (this.sockets.peers.has(workbenchId)) return true
     const last = this.lastPollAt.get(workbenchId) ?? 0
     return Date.now() - last < ONLINE_WINDOW_MS
   }
@@ -77,6 +79,12 @@ export class WorkbenchRelay {
     return new Promise<RelayResponse>((resolve) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
+        const queue = this.queues.get(workbenchId)
+        if (queue) {
+          const index = queue.findIndex((item) => item.id === id)
+          if (index >= 0) queue.splice(index, 1)
+          if (!queue.length) this.queues.delete(workbenchId)
+        }
         resolveTimeout(resolve)
       }, timeoutMs)
       this.pending.set(id, { workbenchId, resolve, timer })
@@ -102,7 +110,7 @@ export class WorkbenchRelay {
   }
 
   /** 桌面端长轮询：有请求立即返回，没有就挂起到 waitMs 或新请求到达。 */
-  poll(workbenchId: string, waitMs: number): Promise<RelayRequest[]> {
+  poll(workbenchId: string, waitMs: number, signal?: AbortSignal): Promise<RelayRequest[]> {
     this.lastPollAt.set(workbenchId, Date.now())
 
     const queue = this.queues.get(workbenchId) ?? []
@@ -111,13 +119,19 @@ export class WorkbenchRelay {
     if (queued.length > 0) return Promise.resolve(queued)
 
     return new Promise<RelayRequest[]>((resolve) => {
-      const waiter: Waiter = {
-        resolve,
-        timer: setTimeout(() => {
-          this.removeWaiter(workbenchId, waiter)
-          resolve([])
-        }, waitMs),
+      const cancel = () => {
+        this.removeWaiter(workbenchId, waiter)
+        waiter.resolve([])
       }
+      const waiter: Waiter = {
+        resolve: (requests) => {
+          signal?.removeEventListener('abort', cancel)
+          clearTimeout(waiter.timer)
+          resolve(requests)
+        },
+        timer: setTimeout(cancel, waitMs),
+      }
+      signal?.addEventListener('abort', cancel, { once: true })
       const list = this.waiters.get(workbenchId) ?? []
       list.push(waiter)
       this.waiters.set(workbenchId, list)
@@ -150,8 +164,7 @@ export class WorkbenchRelay {
     if (index >= 0) list.splice(index, 1)
     if (list.length === 0) this.waiters.delete(workbenchId)
   }
-
-  }
+}
 
 function resolveTimeout(resolve: (response: RelayResponse) => void): void {
   // 超时用 504 体现，错误体和路由层保持一致，便于手机端按 code 提示。

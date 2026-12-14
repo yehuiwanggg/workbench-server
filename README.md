@@ -1,8 +1,8 @@
 # workbench-server
 
-手机远程工作台的控制面服务：账号、工作台注册、设备配对与审计。不存会话内容、不存代码、不存 Git 凭证。
+手机远程控制面负责账号、设备配对、工作台连接、请求中继与审计。网关和 DSH 在电脑执行任务。中继会在内存中转发请求和结果，默认不持久化会话正文、源码或 Git 凭证。
 
-设计依据见 `person-workbench/docs/手机远程架构设计-2026-12-09.md`（§5.6 控制面 API、§11 身份与配对、§15.3 存储）。
+[三端项目发展计划](../person-workbench/docs/项目发展计划.md) · [控制面交接](docs/控制面实现-2026-12-09.md) · [WebSocket 中继上线与验收](docs/websocket-relay.md)
 
 ## 目录
 
@@ -43,14 +43,19 @@ DATABASE_URL=postgres://... \
 | POST | `/cp/v1/auth/logout` | 可选 Bearer | 吊销刷新令牌 |
 | GET | `/cp/v1/me` | Bearer | 当前账号与个人空间 |
 | POST | `/cp/v1/workbenches` | Bearer | 注册桌面工作台（EC P-256 公钥 + 工作台密钥） |
-| GET | `/cp/v1/workbenches` | Bearer | 工作台列表与在线状态（90 秒心跳窗口） |
+| GET | `/cp/v1/workbenches` | Bearer | 分别返回心跳和中继状态 |
 | POST | `/cp/v1/workbenches/:id/heartbeat` | 工作台密钥 | 心跳 |
 | DELETE | `/cp/v1/workbenches/:id` | Bearer | 移除工作台并清理授权 |
 | POST | `/cp/v1/workbenches/:id/pairings` | 工作台密钥 | 创建 6 位一次性配对码（5 分钟） |
 | GET | `/cp/v1/workbenches/:id/pairings/:pairingId` | 工作台密钥 | 桌面轮询配对状态 |
 | POST | `/cp/v1/pair/confirm` | Bearer | 手机确认配对，换取 2 分钟 `pairingGrant` |
+| POST | `/cp/v1/pair/confirm-code` | Bearer | 在账号下按配对码确认 |
+| POST | `/cp/v1/workbenches/:id/bind` | Bearer | 恢复当前账号下指定工作台的绑定 |
+| WS | `/cp/v1/relay/ws` | 工作台 ID 与密钥 | 桌面主动连接，支持分片和取消 |
+| POST | `/cp/v1/relay/poll`、`/cp/v1/relay/result` | 工作台 ID 与密钥 | WebSocket 不可用时的长轮询 |
+| HTTP | `/cp/v1/gateway/:workbenchId/*` | 网关验证设备令牌或配对凭证 | 手机访问目标网关，会话 follow 使用 SSE |
 | GET | `/cp/v1/devices` | Bearer | 设备列表及授权工作台 |
-| DELETE | `/cp/v1/devices/:id` | Bearer | 吊销设备 |
+| DELETE | `/cp/v1/devices/:id` | Bearer | 撤销该设备在所有工作台上的授权 |
 | GET | `/cp/v1/apps/:appId/releases/latest?platform=android` | 无 | App 最新版本与下载地址 |
 | GET | `/cp/v1/apps/:appId/releases/:platform/:fileName` | 无 | 下载 App 安装包 |
 

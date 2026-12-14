@@ -97,10 +97,14 @@ releases/
 ## 测试
 
 ```bash
-corepack pnpm test          # 7 个集成用例（内存 PGlite）
+corepack pnpm test          # 29 个集成用例、4 个测试文件（内存 PGlite）
 corepack pnpm typecheck
 corepack pnpm -C apps/control-plane smoke   # 需先启动 dev，真实 HTTP 全链路
 ```
+
+> 生产部署必须放在 HTTPS 反向代理之后，并设置 `CP_PUBLIC_URL=https://...`；手机端
+> 的配对凭证和设备令牌不能经明文 HTTP 传输。反向代理或网关场景才设置
+> `CP_TRUST_PROXY=1`，否则保留默认 `0`。
 
 ## 安全要点
 

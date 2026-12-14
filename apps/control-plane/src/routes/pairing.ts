@@ -13,8 +13,10 @@ import { relayGatewayUrl } from '../relay.js'
 const deviceJwkSchema = z.object({
   kty: z.literal('EC'),
   crv: z.literal('P-256'),
-  x: z.string().min(1),
-  y: z.string().min(1),
+  // P-256 的坐标固定 32 字节，base64url 编码后正好 43 个字符。
+  // 只校验 min(1) 会让任意字符串进入设备记录，直到后续签名验证才失败。
+  x: z.string().regex(/^[A-Za-z0-9_-]{43}$/, '设备公钥 x 不合法'),
+  y: z.string().regex(/^[A-Za-z0-9_-]{43}$/, '设备公钥 y 不合法'),
 })
 
 const DEFAULT_SCOPES = [
@@ -423,12 +425,34 @@ export const pairingRoutes: FastifyPluginAsyncZod = async (app) => {
         constantTimeEqualHex(pairingCodeHash(row.id, code), row.codeHash),
       )
       if (!matched) {
+        // 仅凭 6 位码确认时，错误码无法定位到具体 pairingId；如果只做
+        // 每分钟 10 次的 IP 限流，换 IP 就能继续爆破。这里对本次候选集
+        // 全部累计失败次数，连续 5 次错误后统一锁定，和 /pair/confirm 一致。
+        const now = Date.now()
+        const nextAttempts = candidates.map((row) => ({
+          id: row.id,
+          attempts: row.attempts + 1,
+          locked: row.attempts + 1 >= 5,
+        }))
+        await Promise.all(
+          nextAttempts.map((row) =>
+            app.db
+              .update(pairings)
+              .set({
+                attempts: row.locked ? 0 : row.attempts,
+                lockedUntil: row.locked ? new Date(now + 5 * 60_000) : null,
+              })
+              .where(eq(pairings.id, row.id)),
+          ),
+        )
+        const locked = nextAttempts.some((row) => row.locked)
         await writeAudit(app.db, {
           actorId: userId,
-          action: 'pairing.code_invalid',
+          action: locked ? 'pairing.locked' : 'pairing.code_invalid',
           targetType: 'pairing',
-          meta: { mode: 'code' },
+          meta: { mode: 'code', candidates: candidates.length, locked },
         })
+        if (locked) throw errors.tooMany('pair_locked', '配对码错误次数过多，请稍后再试')
         throw errors.invalidRequest('配对码不正确，请核对电脑端显示的 6 位数字')
       }
       if (matched.lockedUntil && matched.lockedUntil.getTime() > Date.now()) {

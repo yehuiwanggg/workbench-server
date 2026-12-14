@@ -83,6 +83,7 @@ describe('App 版本发布接口', () => {
       versionCode: 101,
       versionName: '0.1.1',
       fileName: '__UNI__99DA4AF__20261213000000.apk',
+      sha256: 'c'.repeat(64),
       changelog: [],
       force: true,
     })
@@ -104,6 +105,7 @@ describe('App 版本发布接口', () => {
       versionCode: 115,
       versionName: '0.1.15',
       fileName: '__UNI__99DA4AF__20261213000000.apk',
+      sha256: 'd'.repeat(64),
       changelog: [],
       force: false,
       wgt: {

@@ -400,6 +400,49 @@ describe('control plane', () => {
     }
   })
 
+  it('仅凭配对码错误 5 次后锁定', async () => {
+    const client = await createClient()
+    try {
+      const session = await client.register('gina-lock')
+      const keys = await workbenchKeys()
+      const registered = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/workbenches',
+        headers: client.auth(session.accessToken),
+        payload: { name: 'PC', publicKey: keys.publicKey, secret: keys.secret },
+      })
+      const workbench = registered.json().workbench
+      const pairing = (
+        await client.app.inject({
+          method: 'POST',
+          url: `/cp/v1/workbenches/${workbench.id}/pairings`,
+          headers: { 'x-workbench-secret': keys.secret },
+        })
+      ).json()
+      const phoneKeys = await workbenchKeys()
+      const wrongCode = pairing.code === '000000' ? '111111' : '000000'
+      for (let i = 0; i < 5; i += 1) {
+        const wrong = await client.app.inject({
+          method: 'POST',
+          url: '/cp/v1/pair/confirm-code',
+          headers: client.auth(session.accessToken),
+          payload: { code: wrongCode, deviceName: 'Pixel', devicePublicKey: phoneKeys.publicKey },
+        })
+        expect(wrong.statusCode).toBe(i === 4 ? 429 : 400)
+      }
+      const locked = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/pair/confirm-code',
+        headers: client.auth(session.accessToken),
+        payload: { code: pairing.code, deviceName: 'Pixel', devicePublicKey: phoneKeys.publicKey },
+      })
+      expect(locked.statusCode).toBe(429)
+      expect(locked.json().error.code).toBe('pair_locked')
+    } finally {
+      await client.built.close()
+    }
+  })
+
   it('登录后免码绑定自己的工作台（重装/换机恢复）', async () => {
     const client = await createClient()
     try {

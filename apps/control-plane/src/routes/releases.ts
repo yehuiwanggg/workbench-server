@@ -14,6 +14,7 @@ const wgtSchema = z.object({
   versionName: z.string().trim().min(1).max(32).optional(),
   fileName: z.string().trim().regex(/^[A-Za-z0-9._-]+\.wgt$/i, '资源包文件名不合法'),
   fileSize: z.number().int().positive().optional(),
+  // 旧版本清单可能没有哈希；有值时客户端强制校验，缺值时客户端拒绝安装。
   sha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
   changelog: z.array(z.string().trim().min(1).max(200)).max(10).default([]),
   publishedAt: z.string().datetime().optional(),
@@ -24,7 +25,7 @@ const latestManifestSchema = z.object({
   versionName: z.string().trim().min(1).max(32),
   fileName: z.string().trim().regex(/^[A-Za-z0-9._-]+\.(apk|ipa)$/i, '文件名不合法'),
   fileSize: z.number().int().positive().optional(),
-  /** 64 位十六进制，客户端下载后可校验完整性。 */
+  /** 64 位十六进制；客户端安装前强制校验，旧清单可缺失但客户端会拒绝更新。 */
   sha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
   /** 低于这个 versionCode 的客户端必须强制更新。 */
   minSupportedVersionCode: z.number().int().positive().optional(),

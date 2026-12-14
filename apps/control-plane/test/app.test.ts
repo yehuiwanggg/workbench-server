@@ -68,6 +68,33 @@ describe('control plane', () => {
     }
   })
 
+  it('带 content-type 但没有 body 的请求按空对象处理', async () => {
+    const client = await createClient()
+    try {
+      const session = await client.register('emptybody')
+      const jsonHeader = { 'content-type': 'application/json' }
+      const deleted = await client.app.inject({
+        method: 'DELETE',
+        url: '/cp/v1/devices/dev_missing',
+        headers: { ...client.auth(session.accessToken), ...jsonHeader },
+      })
+      // 手机端 uni.request 会在 DELETE 上带 content-type 却不带 body；
+      // 能走到路由（404 设备不存在）说明空 body 没被 JSON 解析器拦成 400/500。
+      expect(deleted.statusCode).toBe(404)
+
+      const badJson = await client.app.inject({
+        method: 'POST',
+        url: '/cp/v1/auth/login',
+        headers: jsonHeader,
+        payload: '{"username":',
+      })
+      expect(badJson.statusCode).toBe(400)
+      expect(badJson.json().error.code).toBe('invalid_request')
+    } finally {
+      await client.built.close()
+    }
+  })
+
   it('注册即登录：首个账号是 admin，并自动建个人空间', async () => {
     const client = await createClient()
     try {
@@ -183,6 +210,21 @@ describe('control plane', () => {
         payload: {},
       })
       expect(wrongSecret.statusCode).toBe(401)
+
+      // 手机端删除工作台时带 content-type 但没有 body：必须走到路由（204），
+      // 不能被 JSON 解析器拦成 400 再被兜底成 500。
+      const removed = await client.app.inject({
+        method: 'DELETE',
+        url: `/cp/v1/workbenches/${workbench.id}`,
+        headers: { ...client.auth(session.accessToken), 'content-type': 'application/json' },
+      })
+      expect(removed.statusCode).toBe(204)
+      const afterRemove = await client.app.inject({
+        method: 'GET',
+        url: '/cp/v1/workbenches',
+        headers: client.auth(session.accessToken),
+      })
+      expect(afterRemove.json().workbenches).toHaveLength(0)
     } finally {
       await client.built.close()
     }

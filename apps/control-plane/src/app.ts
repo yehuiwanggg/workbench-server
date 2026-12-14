@@ -49,6 +49,22 @@ export async function buildApp(options: {
   app.setValidatorCompiler(validatorCompiler)
   app.setSerializerCompiler(serializerCompiler)
 
+  // 手机端 uni.request 给所有请求都带 content-type: application/json，DELETE 这类没有
+  // body 的请求会被默认解析器判成 FST_ERR_CTP_EMPTY_JSON_BODY，最后兜底成 500。
+  // 空 body 一律当 {} 处理；非空但不是合法 JSON 才报 400。
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_request, body, done) => {
+    const text = typeof body === 'string' ? body : String(body ?? '')
+    if (text.trim() === '') {
+      done(null, {})
+      return
+    }
+    try {
+      done(null, JSON.parse(text))
+    } catch {
+      done(errors.invalidRequest('请求体不是合法 JSON'), undefined)
+    }
+  })
+
   app.decorate('db', handle.db)
   app.decorate('appConfig', config)
   app.decorate('signing', signing)
@@ -135,6 +151,13 @@ export async function buildApp(options: {
     }
     if ((error as { statusCode?: number }).statusCode === 429) {
       const apiError = errors.tooMany('rate_limited', '请求过于频繁，请稍后再试')
+      return reply.code(apiError.statusCode).send(toErrorBody(apiError, request.id))
+    }
+    // Fastify 自身的 4xx（body 超限、content-type 不支持等）是请求问题，不是服务故障；
+    // 一并兜底成 500 会让客户端只看到“服务内部错误”，也把真实原因埋进日志。
+    const clientError = (error as { statusCode?: number }).statusCode
+    if (typeof clientError === 'number' && clientError >= 400 && clientError < 500) {
+      const apiError = new ApiError('invalid_request', clientError, '请求格式不正确')
       return reply.code(apiError.statusCode).send(toErrorBody(apiError, request.id))
     }
     request.log.error({ err: error }, 'unhandled error')

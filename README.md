@@ -118,3 +118,7 @@ corepack pnpm -C apps/control-plane smoke   # 需先启动 dev，真实 HTTP 全
 - 配对码只存 `sha256(pairingId:code)`，错 5 次锁 5 分钟，确认一次即失效。
 - `pairingGrant` 用 EdDSA（Ed25519）签名，签名密钥首次启动生成并落库，重启不变。
 - 审计写 `audit_logs`：登录失败/锁定、工作台注册/移除、配对确认/锁定、设备吊销。
+
+## 许可
+
+[MIT License](LICENSE) © 2026 yehuiwang

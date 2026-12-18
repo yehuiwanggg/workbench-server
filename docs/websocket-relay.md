@@ -34,7 +34,7 @@ location ^~ /cp/v1/gateway/ {
 
 ## 验收
 
-逐项结果填入[双工作台公网验收表](../../person-workbench/docs/验收/双工作台公网验收.md)。
+逐项结果填入[双工作台公网验收表](https://github.com/yehuiwanggg/person-workbench/blob/master/docs/验收/双工作台公网验收.md)。
 
 - 两台电脑登录同一账号，桌面端日志应各自显示 WebSocket 中继已连接。手机分别打开两台电脑的会话，核对目录、消息与工作台身份。
 - 在一个会话中生成超过 30 秒的回答。手机应在完成前看到增量，另一台工作台应能正常查询项目。切后台后取消订阅，返回后重新订阅并校准时间线。

@@ -1,13 +1,40 @@
 # workbench-server
 
-手机远程控制面负责账号、设备配对、工作台连接、请求中继与审计。网关和 DSH 在电脑执行任务。中继会在内存中转发请求和结果，默认不持久化会话正文、源码或 Git 凭证。
+<p align="center">
+  <img src="docs/assets/banner.png" alt="workbench-server" width="100%">
+</p>
 
-[三端项目发展计划](../person-workbench/docs/项目发展计划.md) · [控制面交接](docs/控制面实现-2026-12-09.md) · [WebSocket 中继上线与验收](docs/websocket-relay.md)
+<p align="center">
+  <a href="https://github.com/yehuiwanggg/workbench-server"><img src="https://img.shields.io/badge/GitHub-yehuiwanggg%2Fworkbench--server-181717?logo=github&logoColor=white" alt="GitHub"></a>
+  <a href="https://gitee.com/yehuiwang/workbench-server"><img src="https://img.shields.io/badge/Gitee-yehuiwang%2Fworkbench--server-C71D23?logo=gitee&logoColor=white" alt="Gitee"></a>
+  <img src="https://img.shields.io/badge/License-MIT-green" alt="License: MIT">
+  <img src="https://img.shields.io/badge/Fastify-5-000000?logo=fastify&logoColor=white" alt="Fastify">
+  <img src="https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white" alt="TypeScript">
+  <img src="https://img.shields.io/badge/Postgres-PGlite-4169E1?logo=postgresql&logoColor=white" alt="Postgres">
+</p>
+
+**workbench-server** 是 Person Workbench 的手机远程控制面：负责账号、设备配对、工作台连接、请求中继与审计。网关和 DSH 在电脑执行任务。中继会在内存中转发请求和结果，默认不持久化会话正文、源码或 Git 凭证。
+
+三端仓库：[person-workbench（桌面端）](https://github.com/yehuiwanggg/person-workbench) · **workbench-server（手机远程控制面）** · [workbench-app（手机客户端）](https://github.com/yehuiwanggg/workbench-app)（Gitee 镜像：[workbench-server](https://gitee.com/yehuiwang/workbench-server)）
+
+[三端项目发展计划](https://github.com/yehuiwanggg/person-workbench/blob/master/docs/项目发展计划.md) · [控制面交接](docs/控制面实现-2026-12-09.md) · [WebSocket 中继上线与验收](docs/websocket-relay.md)
 
 ## 目录
 
 - `apps/control-plane`：Fastify + Drizzle + Postgres（本地开发用 PGlite，无需 Docker）。
 - `openapi/control-plane.json`：控制面 API 的唯一契约，移动端和网关都按这份文档对接。
+
+## 架构
+
+```text
+workbench-app（手机端） ──HTTPS──▶ workbench-server（控制面）
+                                        │  WebSocket 中继 / 长轮询
+                                        ▼
+                            dsh-remote-gateway（桌面端网关插件）
+                                        │
+                                        ▼
+                            Person Workbench（桌面端 · DSH）
+```
 
 ## 本地运行
 

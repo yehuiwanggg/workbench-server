@@ -78,6 +78,8 @@ DATABASE_URL=postgres://... \
 | POST | `/cp/v1/pair/confirm` | Bearer | 手机确认配对，换取 2 分钟 `pairingGrant` |
 | POST | `/cp/v1/pair/confirm-code` | Bearer | 在账号下按配对码确认 |
 | POST | `/cp/v1/workbenches/:id/bind` | Bearer | 恢复当前账号下指定工作台的绑定 |
+
+完整接口以 `GET /openapi.json` 为准。新增分组：`/cp/v1/tasks`（跨工作台任务流）、`/cp/v1/push/devices`（系统推送客户端登记）、`/cp/v1/orgs/:id/members`（团队成员）、`/cp/v1/projects`（团队项目与分享）、`/cp/v1/projects/:projectId/work-items` 与 `/cp/v1/work-items/:id`（工作项分配、评审与评论）、`/cp/v1/queued-tasks` 与 `/cp/v1/workbenches/:id/queued-tasks/claim|complete`（电脑离线任务队列）。
 | WS | `/cp/v1/relay/ws` | 工作台 ID 与密钥 | 桌面主动连接，支持分片和取消 |
 | POST | `/cp/v1/relay/poll`、`/cp/v1/relay/result` | 工作台 ID 与密钥 | WebSocket 不可用时的长轮询 |
 | HTTP | `/cp/v1/gateway/:workbenchId/*` | 网关验证设备令牌或配对凭证 | 手机访问目标网关，会话 follow 使用 SSE |
@@ -122,6 +124,10 @@ releases/
 
 `wgt` 是可选的**资源包热更新**：只改 JS/CSS、不用重新出 APK 时，用 HBuilderX 的「制作应用 wgt 包」（本地操作，不消耗云打包次数）生成 `.wgt`，和 APK 放在同一目录，并在 `latest.json` 里登记。App 在 `wgt.versionCode` 高于当前 APK 版本、且没应用过这个版本时提示更新，下载后 `plus.runtime.install` 安装并自动重启。APK 升级到不低于 `wgt.versionCode` 后，旧资源包会自动失效。
 
+## 系统推送
+
+控制面不直接持有厂商推送密钥：配置 `CP_PUSH_ENDPOINT`（可选 `CP_PUSH_TOKEN` 作为 Bearer）后，任务事件进入 `waiting_input/waiting_approval/completed/failed`、以及离线任务完成/失败时，会把**不含任务标题、摘要与提示词**的推送摘要 POST 给该地址，由部署方接 UniPush 云函数或自建代理。未配置时静默跳过，推送失败不影响事件落库与任务结果。手机端通过 `POST /cp/v1/push/devices` 登记推送客户端标识（同一 clientId 重新登录其他账号时归属改为新账号）。
+
 上传新包后覆盖 `latest.json` 即可；`versionCode` 必须严格递增。Android 覆盖安装要求后续包使用与旧包相同的签名证书。
 
 完整 OpenAPI：`GET /openapi.json`，或 `corepack pnpm openapi` 重新生成到 `openapi/control-plane.json`。
@@ -129,7 +135,7 @@ releases/
 ## 测试
 
 ```bash
-corepack pnpm test          # 29 个集成用例、4 个测试文件（内存 PGlite）
+corepack pnpm test          # 44 个集成用例、12 个测试文件（内存 PGlite）
 corepack pnpm typecheck
 corepack pnpm -C apps/control-plane smoke   # 需先启动 dev，真实 HTTP 全链路
 ```

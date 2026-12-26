@@ -132,7 +132,7 @@ export const workItemCommentRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (request, reply) => {
       const userId = request.auth!.userId
-      const { item, access } = await contextOf(app, request.params.id, userId)
+      const { item, project, access } = await contextOf(app, request.params.id, userId)
       const rows = await app.db
         .select()
         .from(workItemComments)
@@ -144,6 +144,7 @@ export const workItemCommentRoutes: FastifyPluginAsyncZod = async (app) => {
       await app.db.delete(workItemComments).where(eq(workItemComments.id, comment.id))
       await writeAudit(app.db, {
         actorId: userId,
+        orgId: project.ownerOrgId,
         action: 'work_item.comment_delete',
         targetType: 'work_item',
         targetId: item.id,

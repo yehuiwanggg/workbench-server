@@ -313,3 +313,16 @@ export const queuedTasks = pgTable(
     index('queued_tasks_user_idx').on(table.userId),
   ],
 )
+
+/** 工作项评论：团队成员围绕一个工作项的讨论。 */
+export const workItemComments = pgTable(
+  'work_item_comments',
+  {
+    id: text('id').primaryKey(),
+    workItemId: text('work_item_id').notNull(),
+    authorId: text('author_id').notNull(),
+    body: text('body').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('work_item_comments_item_idx').on(table.workItemId)],
+)

@@ -582,6 +582,62 @@ export const pairingRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   )
 
+  /**
+   * 只撤销某台设备对单个工作台的授权（“仅断开本台”）：
+   * 设备本身和其它工作台的授权继续有效；工作台下一次心跳会拿到这个 deviceId 并清掉本地令牌。
+   */
+  app.delete(
+    '/workbenches/:workbenchId/devices/:deviceId',
+    {
+      preHandler: [app.requireAuth],
+      schema: {
+        tags: ['devices'],
+        summary: '撤销某台设备对单个工作台的授权',
+        params: z.object({ workbenchId: z.string(), deviceId: z.string() }),
+        response: { 204: z.null() },
+      },
+    },
+    async (request, reply) => {
+      const userId = request.auth!.userId
+      const workbenchRows = await app.db
+        .select({ id: workbenches.id })
+        .from(workbenches)
+        .where(and(eq(workbenches.id, request.params.workbenchId), eq(workbenches.userId, userId)))
+        .limit(1)
+      if (!workbenchRows[0]) throw errors.notFound('工作台不存在')
+      const deviceRows = await app.db
+        .select({ id: devices.id })
+        .from(devices)
+        .where(and(eq(devices.id, request.params.deviceId), eq(devices.userId, userId)))
+        .limit(1)
+      if (!deviceRows[0]) throw errors.notFound('设备不存在')
+      const grantRows = await app.db
+        .select()
+        .from(grants)
+        .where(and(
+          eq(grants.deviceId, request.params.deviceId),
+          eq(grants.workbenchId, request.params.workbenchId),
+        ))
+        .limit(1)
+      if (!grantRows[0]) throw errors.notFound('授权不存在')
+      if (!grantRows[0].revokedAt) {
+        await app.db
+          .update(grants)
+          .set({ revokedAt: new Date() })
+          .where(eq(grants.id, grantRows[0].id))
+      }
+      await writeAudit(app.db, {
+        actorId: userId,
+        action: 'device.revoke_grant',
+        targetType: 'workbench',
+        targetId: request.params.workbenchId,
+        meta: { deviceId: request.params.deviceId },
+      })
+      reply.code(204)
+      return null
+    },
+  )
+
   app.delete(
     '/devices/:id',
     {

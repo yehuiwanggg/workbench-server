@@ -166,4 +166,34 @@ describe('tasks 事件流', () => {
       await built.close()
     }
   })
+
+  it('同一会话更换 taskId 时只保留最新任务快照，不产生重复运行中任务', async () => {
+    const { built, app, register, registerWorkbench } = await setup()
+    try {
+      const owner = await register('task-owner-3')
+      const workbench = await registerWorkbench(owner.token)
+      const headers = { 'x-workbench-secret': workbench.secret }
+      await app.inject({
+        method: 'POST',
+        url: `/cp/v1/workbenches/${workbench.id}/tasks/events`,
+        headers,
+        payload: { events: [event('e1', { taskId: 'session-1:100', state: 'running' })] },
+      })
+      await app.inject({
+        method: 'POST',
+        url: `/cp/v1/workbenches/${workbench.id}/tasks/events`,
+        headers,
+        payload: { events: [event('e2', { taskId: 'session-1:200', state: 'running', createdAt: '2026-12-26T06:02:00.000Z' })] },
+      })
+      const feed = await app.inject({
+        method: 'GET',
+        url: '/cp/v1/tasks?cursor=0',
+        headers: { authorization: `Bearer ${owner.token}` },
+      })
+      expect(feed.json().tasks).toHaveLength(1)
+      expect(feed.json().tasks[0]).toMatchObject({ taskId: 'session-1:200', state: 'running' })
+    } finally {
+      await built.close()
+    }
+  })
 })

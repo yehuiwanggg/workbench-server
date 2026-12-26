@@ -1,5 +1,5 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
-import { and, desc, eq, gt } from 'drizzle-orm'
+import { and, desc, eq, gt, ne } from 'drizzle-orm'
 import { z } from 'zod'
 import { pushDevices, tasks, taskEvents } from '../db/schema.js'
 import { assertWorkbenchSecret } from '../workbench-auth.js'
@@ -158,6 +158,17 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
               target: [tasks.workbenchId, tasks.taskId],
               set: fields,
             })
+          // 同一会话只保留最新任务快照：清理历史上按 updatedAt 拆出的旧 taskId 行，
+          // 避免首页同时出现同一会话的多个「运行中」任务。
+          if (event.sessionId) {
+            await tx
+              .delete(tasks)
+              .where(and(
+                eq(tasks.workbenchId, workbench.id),
+                eq(tasks.sessionId, event.sessionId),
+                ne(tasks.taskId, event.taskId),
+              ))
+          }
         })
       }
       // 只对最终状态需要提醒的任务发系统推送；正文不包含任务标题/摘要，避免锁屏泄露内容。

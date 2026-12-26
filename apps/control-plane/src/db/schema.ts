@@ -249,3 +249,16 @@ export const taskEvents = pgTable(
     index('task_events_workbench_idx').on(table.workbenchId),
   ],
 )
+
+/** UniPush 等推送通道的客户端标识：同一 clientId 只归属最近登录的账号。 */
+export const pushDevices = pgTable(
+  'push_devices',
+  {
+    clientId: text('client_id').primaryKey(),
+    userId: text('user_id').notNull(),
+    platform: text('platform').notNull().default('android'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('push_devices_user_idx').on(table.userId)],
+)

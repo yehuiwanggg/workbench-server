@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { and, desc, eq, gt } from 'drizzle-orm'
 import { z } from 'zod'
-import { tasks, taskEvents } from '../db/schema.js'
+import { pushDevices, tasks, taskEvents } from '../db/schema.js'
 import { assertWorkbenchSecret } from '../workbench-auth.js'
 
 /** 任务状态与设计文档一致：等待回答/等待授权/暂停/失败/取消单独显示。 */
@@ -105,6 +105,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
       let accepted = 0
       let duplicates = 0
       let cursor = 0
+      const acceptedEvents: typeof events = []
       for (const event of events) {
         const createdAt = eventTimeOf(event.createdAt)
         const inserted = await app.db
@@ -131,6 +132,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
           continue
         }
         accepted += 1
+        acceptedEvents.push(event)
         cursor = Math.max(cursor, saved.seq)
         const fields = {
           userId: workbench.userId,
@@ -150,6 +152,40 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
             target: [tasks.workbenchId, tasks.taskId],
             set: fields,
           })
+      }
+      // 只对最终状态需要提醒的任务发系统推送；正文不包含任务标题/摘要，避免锁屏泄露内容。
+      if (app.push.configured && acceptedEvents.length > 0) {
+        const notifyStates = new Set(['waiting_input', 'waiting_approval', 'completed', 'failed'])
+        const latest = new Map<string, (typeof acceptedEvents)[number]>()
+        for (const event of acceptedEvents) latest.set(event.taskId, event)
+        const devices = await app.db
+          .select({ clientId: pushDevices.clientId })
+          .from(pushDevices)
+          .where(eq(pushDevices.userId, workbench.userId))
+        const clientIds = devices.map((item) => item.clientId)
+        if (clientIds.length > 0) {
+          for (const event of latest.values()) {
+            if (!notifyStates.has(event.state)) continue
+            const body = event.state === 'waiting_input'
+              ? '有任务需要你回答'
+              : event.state === 'waiting_approval'
+                ? '有任务需要你授权'
+                : event.state === 'failed'
+                  ? '有任务执行失败'
+                  : '有任务已完成'
+            await app.push.send({
+              title: 'Workbench',
+              body,
+              data: {
+                workbenchId: workbench.id,
+                taskId: event.taskId,
+                sessionId: event.sessionId ?? '',
+                state: event.state,
+              },
+              clientIds,
+            })
+          }
+        }
       }
       return { ok: true, accepted, duplicates, cursor }
     },

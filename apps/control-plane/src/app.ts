@@ -24,6 +24,8 @@ import { releaseRoutes } from './routes/releases.js'
 import { taskRoutes } from './routes/tasks.js'
 import { teamRoutes } from './routes/team.js'
 import { projectRoutes } from './routes/projects.js'
+import { pushRoutes } from './routes/push.js'
+import { PushDispatcher } from './push.js'
 import { WorkbenchRelay } from './relay.js'
 import './types.js'
 
@@ -75,6 +77,7 @@ export async function buildApp(options: {
   // 中继状态放进程内存：控制面多实例部署时手机请求会被路由到没有该工作台长轮询的实例，
   // 所以 P1 只支持单实例；要扩容得换成共享队列（Redis 之类）。
   app.decorate('relay', new WorkbenchRelay())
+  app.decorate('push', new PushDispatcher({ endpoint: config.pushEndpoint, token: config.pushToken }))
   app.relay.sockets.attach(app)
 
   const requireAuth = async (request: FastifyRequest, _reply: FastifyReply): Promise<void> => {
@@ -190,6 +193,7 @@ export async function buildApp(options: {
   await app.register(taskRoutes, { prefix: '/cp/v1' })
   await app.register(teamRoutes, { prefix: '/cp/v1' })
   await app.register(projectRoutes, { prefix: '/cp/v1' })
+  await app.register(pushRoutes, { prefix: '/cp/v1' })
 
   app.get('/openapi.json', async () => decorateOpenApi(app.swagger()))
 

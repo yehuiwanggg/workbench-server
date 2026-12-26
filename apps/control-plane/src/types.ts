@@ -3,6 +3,7 @@ import type { Database } from './db/index.js'
 import type { AppConfig } from './config.js'
 import type { SigningKeyPair } from './signing.js'
 import type { WorkbenchRelay } from './relay.js'
+import type { PushDispatcher } from './push.js'
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -10,6 +11,7 @@ declare module 'fastify' {
     appConfig: AppConfig
     signing: SigningKeyPair
     relay: WorkbenchRelay
+    push: PushDispatcher
     requireAuth: (request: FastifyRequest, reply: FastifyReply) => Promise<void>
   }
   interface FastifyRequest {

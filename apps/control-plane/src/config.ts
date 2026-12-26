@@ -23,6 +23,9 @@ export type AppConfig = {
   corsOrigins: string
   /** App 安装包与 latest.json 的固定根目录。 */
   releaseDir: string
+  /** 可选的系统推送网关地址（例如自建推送代理/云函数）；留空时不发送推送。 */
+  pushEndpoint: string
+  pushToken: string
   logLevel: string
 }
 
@@ -72,6 +75,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       'http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5174,http://localhost:5174',
     // 默认放在控制面进程工作目录下的 releases；生产建议显式设置绝对路径。
     releaseDir: env.CP_RELEASE_DIR ?? path.resolve(process.cwd(), 'releases'),
+    pushEndpoint: (env.CP_PUSH_ENDPOINT ?? '').trim(),
+    pushToken: (env.CP_PUSH_TOKEN ?? '').trim(),
     logLevel: env.CP_LOG_LEVEL ?? 'info',
   }
 }

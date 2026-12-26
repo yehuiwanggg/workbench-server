@@ -176,4 +176,51 @@ describe('系统推送', () => {
       }
     })
   })
+
+  it('离线任务完成/失败时推送摘要（不含提示词）', async () => {
+    await withPushEndpoint(async (endpoint, received) => {
+      const { built, app, auth, workbench } = await setup(endpoint)
+      try {
+        await app.inject({
+          method: 'POST',
+          url: '/cp/v1/push/devices',
+          headers: auth,
+          payload: { clientId: 'push-client-qtask', platform: 'android' },
+        })
+        const created = await app.inject({
+          method: 'POST',
+          url: '/cp/v1/queued-tasks',
+          headers: auth,
+          payload: { workbenchId: workbench.id, sessionId: 'session-9', prompt: '私密的离线提示词', expiresInMinutes: 30 },
+        })
+        expect(created.statusCode).toBe(201)
+        const taskId = created.json().task.id as string
+        const claim = await app.inject({
+          method: 'POST',
+          url: `/cp/v1/workbenches/${workbench.id}/queued-tasks/claim`,
+          headers: { 'x-workbench-secret': workbench.secret },
+        })
+        expect(claim.json().task.id).toBe(taskId)
+        const complete = await app.inject({
+          method: 'POST',
+          url: `/cp/v1/workbenches/${workbench.id}/queued-tasks/${taskId}/complete`,
+          headers: { 'x-workbench-secret': workbench.secret },
+          payload: { ok: true },
+        })
+        expect(complete.statusCode).toBe(200)
+        expect(received).toHaveLength(1)
+        const message = received[0] as { body: { body: string; data: Record<string, string> } }
+        expect(message.body.body).toBe('离线任务已完成')
+        expect(message.body.data).toMatchObject({
+          workbenchId: workbench.id,
+          sessionId: 'session-9',
+          queuedTaskId: taskId,
+          state: 'queued_task_done',
+        })
+        expect(JSON.stringify(message.body)).not.toContain('私密的离线提示词')
+      } finally {
+        await built.close()
+      }
+    })
+  })
 })

@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { and, asc, desc, eq, gt, lte } from 'drizzle-orm'
 import { z } from 'zod'
-import { queuedTasks, workbenches } from '../db/schema.js'
+import { pushDevices, queuedTasks, workbenches } from '../db/schema.js'
 import { errors } from '../errors.js'
 import { newId } from '../ids.js'
 import { writeAudit } from '../audit.js'
@@ -281,6 +281,25 @@ export const queuedTaskRoutes: FastifyPluginAsyncZod = async (app) => {
         targetId: row.id,
         meta: { error: request.body.ok ? '' : (request.body.error ?? '') },
       })
+      if (app.push.configured) {
+        const devices = await app.db
+          .select({ clientId: pushDevices.clientId })
+          .from(pushDevices)
+          .where(eq(pushDevices.userId, workbench.userId))
+        if (devices.length > 0) {
+          await app.push.send({
+            title: 'Workbench',
+            body: request.body.ok ? '离线任务已完成' : '离线任务执行失败',
+            data: {
+              workbenchId: workbench.id,
+              sessionId: row.sessionId,
+              queuedTaskId: row.id,
+              state: request.body.ok ? 'queued_task_done' : 'queued_task_failed',
+            },
+            clientIds: devices.map((item) => item.clientId),
+          })
+        }
+      }
       return { ok: true }
     },
   )

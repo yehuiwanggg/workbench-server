@@ -4084,6 +4084,132 @@
         }
       }
     },
+    "/cp/v1/work-items/mine": {
+      "get": {
+        "summary": "分配给我或我创建的工作项（跨项目）",
+        "tags": [
+          "work-items"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "projectId": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "todo",
+                              "doing",
+                              "review",
+                              "done"
+                            ]
+                          },
+                          "assigneeUserId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "assigneeUsername": {
+                            "type": "string"
+                          },
+                          "assigneeDisplayName": {
+                            "type": "string"
+                          },
+                          "createdBy": {
+                            "type": "string"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "updatedAt": {
+                            "type": "string"
+                          },
+                          "submittedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "reviewedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "reviewNote": {
+                            "type": "string"
+                          },
+                          "projectName": {
+                            "type": "string"
+                          },
+                          "orgName": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "projectId",
+                          "title",
+                          "description",
+                          "status",
+                          "assigneeUserId",
+                          "assigneeUsername",
+                          "assigneeDisplayName",
+                          "createdBy",
+                          "createdAt",
+                          "updatedAt",
+                          "submittedAt",
+                          "reviewedAt",
+                          "reviewNote",
+                          "projectName",
+                          "orgName"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应（code/message/retryable/requestId/details）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/cp/v1/projects/{projectId}/work-items": {
       "get": {
         "summary": "项目工作项列表",

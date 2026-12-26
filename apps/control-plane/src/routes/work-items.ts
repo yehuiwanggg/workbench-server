@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm'
 import { z } from 'zod'
-import { memberships, projects, users, workItems } from '../db/schema.js'
+import { memberships, orgs, projectShares, projects, users, workItems } from '../db/schema.js'
 import { errors } from '../errors.js'
 import { newId } from '../ids.js'
 import { writeAudit } from '../audit.js'
@@ -84,6 +84,70 @@ async function viewOf(
 
 /** 团队工作项：项目下的任务/需求分配、开始、提交评审、通过/退回与归档。 */
 export const workItemRoutes: FastifyPluginAsyncZod = async (app) => {
+  app.get(
+    '/work-items/mine',
+    {
+      preHandler: [app.requireAuth],
+      schema: {
+        tags: ['work-items'],
+        summary: '分配给我或我创建的工作项（跨项目）',
+        response: {
+          200: z.object({
+            items: z.array(workItemSchema.extend({
+              projectName: z.string(),
+              orgName: z.string(),
+            })),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const userId = request.auth!.userId
+      const myMemberships = await app.db.select().from(memberships).where(eq(memberships.userId, userId))
+      const orgIds = myMemberships.map((item) => item.orgId)
+      const shares = await app.db
+        .select()
+        .from(projectShares)
+        .where(and(eq(projectShares.granteeType, 'user'), eq(projectShares.granteeId, userId)))
+      const sharedProjectIds = shares.map((share) => share.projectId)
+      const projectRows = await app.db.select().from(projects)
+      const visible = projectRows.filter((project) =>
+        orgIds.includes(project.ownerOrgId) || sharedProjectIds.includes(project.id))
+      if (visible.length === 0) return { items: [] }
+      const visibleIds = visible.map((project) => project.id)
+      const rows = await app.db
+        .select()
+        .from(workItems)
+        .where(and(
+          inArray(workItems.projectId, visibleIds),
+          isNull(workItems.archivedAt),
+          or(eq(workItems.assigneeUserId, userId), eq(workItems.createdBy, userId)),
+        ))
+        .orderBy(desc(workItems.updatedAt))
+        .limit(50)
+      if (rows.length === 0) return { items: [] }
+      const assigneeIds = Array.from(new Set(rows.map((row) => row.assigneeUserId).filter((id): id is string => Boolean(id))))
+      const userRows = assigneeIds.length > 0
+        ? await app.db.select().from(users).where(inArray(users.id, assigneeIds))
+        : []
+      const userById = new Map(userRows.map((row) => [row.id, row]))
+      const orgRows = await app.db.select().from(orgs)
+      const orgName = new Map(orgRows.map((row) => [row.id, row.name]))
+      const projectById = new Map(visible.map((project) => [project.id, project]))
+      return {
+        items: await Promise.all(rows.map(async (row) => {
+          const view = await viewOf(app, row, row.assigneeUserId ? userById.get(row.assigneeUserId) : null)
+          const project = projectById.get(row.projectId)
+          return {
+            ...view,
+            projectName: project?.name ?? '',
+            orgName: orgName.get(row.ownerOrgId) ?? '',
+          }
+        })),
+      }
+    },
+  )
+
   app.get(
     '/projects/:projectId/work-items',
     {

@@ -177,6 +177,39 @@ describe('团队工作项分配与评审', () => {
         headers: owner.auth,
       })
       expect(afterArchive.json().items).toEqual([])
+
+      // “我的工作项”只返回分配给我或我创建且仍可见的未归档项。
+      const mineBefore = await app.inject({
+        method: 'GET',
+        url: '/cp/v1/work-items/mine',
+        headers: member.auth,
+      })
+      expect(mineBefore.json().items).toEqual([])
+      const secondItem = (await app.inject({
+        method: 'POST',
+        url: `/cp/v1/projects/${project.id}/work-items`,
+        headers: owner.auth,
+        payload: { title: '分配给我的任务', assigneeUserId: member.user.id },
+      })).json().item
+      const mineForMember = await app.inject({
+        method: 'GET',
+        url: '/cp/v1/work-items/mine',
+        headers: member.auth,
+      })
+      expect(mineForMember.json().items.map((entry: { id: string }) => entry.id)).toEqual([secondItem.id])
+      expect(mineForMember.json().items[0]).toMatchObject({ projectName: '工作项项目', orgName: expect.any(String) })
+      const mineForOwner = await app.inject({
+        method: 'GET',
+        url: '/cp/v1/work-items/mine',
+        headers: owner.auth,
+      })
+      expect(mineForOwner.json().items.map((entry: { id: string }) => entry.id)).toEqual([secondItem.id])
+      const mineForGuest = await app.inject({
+        method: 'GET',
+        url: '/cp/v1/work-items/mine',
+        headers: guest.auth,
+      })
+      expect(mineForGuest.json().items).toEqual([])
     } finally {
       await built.close()
     }

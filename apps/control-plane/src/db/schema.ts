@@ -3,6 +3,7 @@ import {
   jsonb,
   pgTable,
   primaryKey,
+  serial,
   text,
   timestamp,
   uniqueIndex,
@@ -192,3 +193,59 @@ export const projectShares = pgTable('project_shares', {
 export type UserRow = typeof users.$inferSelect
 export type WorkbenchRow = typeof workbenches.$inferSelect
 export type DeviceRow = typeof devices.$inferSelect
+
+/**
+ * 任务快照：桌面端按会话上报的当前任务状态，按工作台 + 任务 id 唯一。
+ * 服务端只保存必要摘要和证据字段，不保存会话正文、代码或命令输出。
+ */
+export const tasks = pgTable(
+  'tasks',
+  {
+    workbenchId: text('workbench_id').notNull(),
+    taskId: text('task_id').notNull(),
+    userId: text('user_id').notNull(),
+    sessionId: text('session_id').notNull().default(''),
+    project: text('project').notNull().default(''),
+    title: text('title').notNull().default(''),
+    state: text('state').notNull(),
+    summary: text('summary').notNull().default(''),
+    evidence: jsonb('evidence').$type<Record<string, unknown>>(),
+    lastEventId: text('last_event_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workbenchId, table.taskId] }),
+    index('tasks_user_idx').on(table.userId),
+    index('tasks_user_updated_idx').on(table.userId, table.updatedAt),
+  ],
+)
+
+/**
+ * 任务事件流：seq 是服务端全局递增游标，手机按游标补齐并去重；
+ * eventId 由桌面端生成，(workbenchId, eventId) 唯一，重试不会重复写入。
+ */
+export const taskEvents = pgTable(
+  'task_events',
+  {
+    seq: serial('seq').primaryKey(),
+    workbenchId: text('workbench_id').notNull(),
+    userId: text('user_id').notNull(),
+    eventId: text('event_id').notNull(),
+    taskId: text('task_id').notNull(),
+    sessionId: text('session_id').notNull().default(''),
+    project: text('project').notNull().default(''),
+    type: text('type').notNull().default('state'),
+    state: text('state').notNull(),
+    title: text('title').notNull().default(''),
+    summary: text('summary').notNull().default(''),
+    data: jsonb('data').$type<Record<string, unknown>>(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('task_events_workbench_event_uq').on(table.workbenchId, table.eventId),
+    index('task_events_user_seq_idx').on(table.userId, table.seq),
+    index('task_events_workbench_idx').on(table.workbenchId),
+  ],
+)

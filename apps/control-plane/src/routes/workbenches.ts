@@ -3,7 +3,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { and, eq, isNotNull, or } from 'drizzle-orm'
 import { importJWK } from 'jose'
 import { z } from 'zod'
-import { workbenches, grants, devices } from '../db/schema.js'
+import { workbenches, grants, devices, tasks, taskEvents } from '../db/schema.js'
 import { errors } from '../errors.js'
 import { newId, sha256 } from '../ids.js'
 import { writeAudit } from '../audit.js'
@@ -195,6 +195,9 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!rows[0]) throw errors.notFound('工作台不存在')
       // 先清授权再删工作台：否则设备列表会留下指向不存在工作台的悬空授权
       await app.db.delete(grants).where(eq(grants.workbenchId, request.params.id))
+      // 工作台删除后任务与事件不再属于任何可用工作台，一并清理。
+      await app.db.delete(taskEvents).where(eq(taskEvents.workbenchId, request.params.id))
+      await app.db.delete(tasks).where(eq(tasks.workbenchId, request.params.id))
       await app.db.delete(workbenches).where(eq(workbenches.id, request.params.id))
       app.relay.sockets.disconnect(request.params.id)
       await writeAudit(app.db, {

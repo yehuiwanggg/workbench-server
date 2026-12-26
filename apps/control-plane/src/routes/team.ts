@@ -169,6 +169,9 @@ export const teamRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!target) throw errors.notFound('账号不存在')
       const existing = await membershipOf(app, request.params.id, target.id)
       if (existing?.role === 'owner') throw errors.conflict('already_owner', '不能修改组织所有者')
+      if (mine.role === 'admin' && ((existing && existing.role === 'admin') || request.body.role === 'admin')) {
+        throw errors.forbidden('管理员不能修改其他管理员或设置管理员')
+      }
       const now = new Date()
       if (existing) {
         await app.db.update(memberships).set({ role: request.body.role }).where(

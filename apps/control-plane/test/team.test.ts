@@ -212,4 +212,63 @@ describe('团队成员管理', () => {
       await built.close()
     }
   })
+
+  it('管理员不能通过添加成员接口设置或修改其他管理员', async () => {
+    const { built, app, register } = await setup()
+    try {
+      const owner = await register('role-owner')
+      const admin = await register('role-admin')
+      const admin2 = await register('role-admin-2')
+      await register('role-member')
+      const orgId = owner.user.personalOrgId
+      const ownerAuth = { authorization: `Bearer ${owner.token}` }
+      const adminAuth = { authorization: `Bearer ${admin.token}` }
+      await app.inject({
+        method: 'POST',
+        url: `/cp/v1/orgs/${orgId}/members`,
+        headers: ownerAuth,
+        payload: { username: 'role-admin', role: 'admin' },
+      })
+      await app.inject({
+        method: 'POST',
+        url: `/cp/v1/orgs/${orgId}/members`,
+        headers: ownerAuth,
+        payload: { username: 'role-admin-2', role: 'admin' },
+      })
+
+      const promoteSelf = await app.inject({
+        method: 'POST',
+        url: `/cp/v1/orgs/${orgId}/members`,
+        headers: adminAuth,
+        payload: { username: 'role-owner', role: 'member' },
+      })
+      expect(promoteSelf.statusCode).toBe(409)
+
+      const demoteAdmin = await app.inject({
+        method: 'POST',
+        url: `/cp/v1/orgs/${orgId}/members`,
+        headers: adminAuth,
+        payload: { username: 'role-admin-2', role: 'member' },
+      })
+      expect(demoteAdmin.statusCode).toBe(403)
+
+      const addAdmin = await app.inject({
+        method: 'POST',
+        url: `/cp/v1/orgs/${orgId}/members`,
+        headers: adminAuth,
+        payload: { username: 'role-admin-2', role: 'admin' },
+      })
+      expect(addAdmin.statusCode).toBe(403)
+
+      const addMember = await app.inject({
+        method: 'POST',
+        url: `/cp/v1/orgs/${orgId}/members`,
+        headers: adminAuth,
+        payload: { username: 'role-member', role: 'member' },
+      })
+      expect(addMember.statusCode).toBe(201)
+    } finally {
+      await built.close()
+    }
+  })
 })

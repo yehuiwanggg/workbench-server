@@ -272,6 +272,13 @@ export const workItemRoutes: FastifyPluginAsyncZod = async (app) => {
       }
       if (request.body.status !== undefined) patch.status = request.body.status
       const [updated] = await app.db.update(workItems).set(patch).where(eq(workItems.id, item.id)).returning()
+      await writeAudit(app.db, {
+        actorId: userId,
+        orgId: project.ownerOrgId,
+        action: 'work_item.update',
+        targetType: 'work_item',
+        targetId: item.id,
+      })
       return { item: await viewOf(app, updated!) }
     },
   )

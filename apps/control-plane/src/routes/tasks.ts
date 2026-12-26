@@ -105,59 +105,66 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
       let accepted = 0
       let duplicates = 0
       let cursor = 0
-      const acceptedEvents: typeof events = []
+      const notifyEvents: typeof events = []
       for (const event of events) {
         const createdAt = eventTimeOf(event.createdAt)
-        const inserted = await app.db
-          .insert(taskEvents)
-          .values({
-            workbenchId: workbench.id,
+        await app.db.transaction(async (tx) => {
+          const inserted = await tx
+            .insert(taskEvents)
+            .values({
+              workbenchId: workbench.id,
+              userId: workbench.userId,
+              eventId: event.eventId,
+              taskId: event.taskId,
+              sessionId: event.sessionId ?? '',
+              project: event.project ?? '',
+              type: event.type ?? 'state',
+              state: event.state,
+              title: event.title ?? '',
+              summary: event.summary ?? '',
+              data: event.data ?? null,
+              createdAt,
+            })
+            .onConflictDoNothing({ target: [taskEvents.workbenchId, taskEvents.eventId] })
+            .returning({ seq: taskEvents.seq })
+          const saved = inserted[0]
+          if (!saved) {
+            duplicates += 1
+            return
+          }
+          const previousRows = await tx
+            .select({ state: tasks.state })
+            .from(tasks)
+            .where(and(eq(tasks.workbenchId, workbench.id), eq(tasks.taskId, event.taskId)))
+            .limit(1)
+          accepted += 1
+          if (!previousRows[0] || previousRows[0].state !== event.state) notifyEvents.push(event)
+          cursor = Math.max(cursor, saved.seq)
+          const fields = {
             userId: workbench.userId,
-            eventId: event.eventId,
-            taskId: event.taskId,
             sessionId: event.sessionId ?? '',
             project: event.project ?? '',
-            type: event.type ?? 'state',
-            state: event.state,
             title: event.title ?? '',
+            state: event.state,
             summary: event.summary ?? '',
-            data: event.data ?? null,
-            createdAt,
-          })
-          .onConflictDoNothing({ target: [taskEvents.workbenchId, taskEvents.eventId] })
-          .returning({ seq: taskEvents.seq })
-        const saved = inserted[0]
-        if (!saved) {
-          duplicates += 1
-          continue
-        }
-        accepted += 1
-        acceptedEvents.push(event)
-        cursor = Math.max(cursor, saved.seq)
-        const fields = {
-          userId: workbench.userId,
-          sessionId: event.sessionId ?? '',
-          project: event.project ?? '',
-          title: event.title ?? '',
-          state: event.state,
-          summary: event.summary ?? '',
-          evidence: event.data ?? null,
-          lastEventId: event.eventId,
-          updatedAt: createdAt,
-        }
-        await app.db
-          .insert(tasks)
-          .values({ workbenchId: workbench.id, taskId: event.taskId, ...fields })
-          .onConflictDoUpdate({
-            target: [tasks.workbenchId, tasks.taskId],
-            set: fields,
-          })
+            evidence: event.data ?? null,
+            lastEventId: event.eventId,
+            updatedAt: createdAt,
+          }
+          await tx
+            .insert(tasks)
+            .values({ workbenchId: workbench.id, taskId: event.taskId, ...fields })
+            .onConflictDoUpdate({
+              target: [tasks.workbenchId, tasks.taskId],
+              set: fields,
+            })
+        })
       }
       // 只对最终状态需要提醒的任务发系统推送；正文不包含任务标题/摘要，避免锁屏泄露内容。
-      if (app.push.configured && acceptedEvents.length > 0) {
+      if (app.push.configured && notifyEvents.length > 0) {
         const notifyStates = new Set(['waiting_input', 'waiting_approval', 'completed', 'failed'])
-        const latest = new Map<string, (typeof acceptedEvents)[number]>()
-        for (const event of acceptedEvents) latest.set(event.taskId, event)
+        const latest = new Map<string, (typeof notifyEvents)[number]>()
+        for (const event of notifyEvents) latest.set(event.taskId, event)
         const devices = await app.db
           .select({ clientId: pushDevices.clientId })
           .from(pushDevices)

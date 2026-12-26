@@ -180,15 +180,21 @@ export const projects = pgTable('projects', {
   archivedAt: timestamp('archived_at', { withTimezone: true }),
 })
 
-export const projectShares = pgTable('project_shares', {
-  id: text('id').primaryKey(),
-  projectId: text('project_id').notNull(),
-  granteeType: text('grantee_type').notNull(),
-  granteeId: text('grantee_id').notNull(),
-  role: text('role').notNull(),
-  createdBy: text('created_by').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-})
+export const projectShares = pgTable(
+  'project_shares',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull(),
+    granteeType: text('grantee_type').notNull(),
+    granteeId: text('grantee_id').notNull(),
+    role: text('role').notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('project_shares_unique_idx').on(table.projectId, table.granteeType, table.granteeId),
+  ],
+)
 
 export type UserRow = typeof users.$inferSelect
 export type WorkbenchRow = typeof workbenches.$inferSelect

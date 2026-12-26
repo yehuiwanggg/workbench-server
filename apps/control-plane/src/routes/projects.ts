@@ -383,13 +383,10 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
       if (target.id === actorId) throw errors.invalidRequest('不能分享给自己')
       const existing = await shareOf(app, project.id, target.id)
       const now = new Date()
-      let shareId = existing?.id ?? ''
-      if (existing) {
-        await app.db.update(projectShares).set({ role: request.body.role }).where(eq(projectShares.id, existing.id))
-      } else {
-        shareId = newId('share')
-        await app.db.insert(projectShares).values({
-          id: shareId,
+      const [saved] = await app.db
+        .insert(projectShares)
+        .values({
+          id: existing?.id ?? newId('share'),
           projectId: project.id,
           granteeType: 'user',
           granteeId: target.id,
@@ -397,7 +394,12 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
           createdBy: actorId,
           createdAt: now,
         })
-      }
+        .onConflictDoUpdate({
+          target: [projectShares.projectId, projectShares.granteeType, projectShares.granteeId],
+          set: { role: request.body.role },
+        })
+        .returning()
+      const shareId = saved!.id
       await writeAudit(app.db, {
         actorId,
         orgId: project.ownerOrgId,
@@ -414,7 +416,7 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
           username: target.username,
           displayName: target.displayName,
           role: request.body.role,
-          createdAt: (existing?.createdAt ?? now).toISOString(),
+          createdAt: saved!.createdAt.toISOString(),
         },
       }
     },

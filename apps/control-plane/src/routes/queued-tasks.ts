@@ -25,7 +25,7 @@ const taskSchema = z.object({
 })
 
 function viewOf(row: typeof queuedTasks.$inferSelect, now = Date.now()) {
-  const expired = row.status === 'queued' && row.expiresAt.getTime() <= now
+  const expired = (row.status === 'queued' || row.status === 'claimed') && row.expiresAt.getTime() <= now
   return {
     id: row.id,
     workbenchId: row.workbenchId,
@@ -202,6 +202,15 @@ export const queuedTaskRoutes: FastifyPluginAsyncZod = async (app) => {
           ))
         await tx
           .update(queuedTasks)
+          .set({ status: 'expired', completedAt: now })
+          .where(and(
+            eq(queuedTasks.workbenchId, workbench.id),
+            eq(queuedTasks.status, 'claimed'),
+            lte(queuedTasks.claimedAt, staleBefore),
+            lte(queuedTasks.expiresAt, now),
+          ))
+        await tx
+          .update(queuedTasks)
           .set({ status: 'queued', claimedAt: null })
           .where(and(
             eq(queuedTasks.workbenchId, workbench.id),
@@ -266,14 +275,16 @@ export const queuedTaskRoutes: FastifyPluginAsyncZod = async (app) => {
       if (row.status === 'cancelled' || row.status === 'expired') {
         throw errors.conflict('queued_task_closed', '离线任务已取消或过期')
       }
-      await app.db
+      const [updated] = await app.db
         .update(queuedTasks)
         .set({
           status: request.body.ok ? 'done' : 'failed',
           completedAt: new Date(),
           error: request.body.ok ? '' : (request.body.error ?? ''),
         })
-        .where(eq(queuedTasks.id, row.id))
+        .where(and(eq(queuedTasks.id, row.id), eq(queuedTasks.status, 'claimed')))
+        .returning()
+      if (!updated) throw errors.conflict('queued_task_closed', '离线任务已取消、过期或不在执行中')
       await writeAudit(app.db, {
         actorId: workbench.userId,
         action: request.body.ok ? 'queued_task.done' : 'queued_task.failed',

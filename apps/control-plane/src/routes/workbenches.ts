@@ -3,7 +3,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { and, eq, isNotNull, or } from 'drizzle-orm'
 import { importJWK } from 'jose'
 import { z } from 'zod'
-import { workbenches, grants, devices, tasks, taskEvents } from '../db/schema.js'
+import { workbenches, grants, devices, tasks, taskEvents, queuedTasks } from '../db/schema.js'
 import { errors } from '../errors.js'
 import { newId, sha256 } from '../ids.js'
 import { writeAudit } from '../audit.js'
@@ -198,6 +198,7 @@ export const workbenchRoutes: FastifyPluginAsyncZod = async (app) => {
       // 工作台删除后任务与事件不再属于任何可用工作台，一并清理。
       await app.db.delete(taskEvents).where(eq(taskEvents.workbenchId, request.params.id))
       await app.db.delete(tasks).where(eq(tasks.workbenchId, request.params.id))
+      await app.db.delete(queuedTasks).where(eq(queuedTasks.workbenchId, request.params.id))
       await app.db.delete(workbenches).where(eq(workbenches.id, request.params.id))
       app.relay.sockets.disconnect(request.params.id)
       await writeAudit(app.db, {

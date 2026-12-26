@@ -287,3 +287,29 @@ export const workItems = pgTable(
     index('work_items_assignee_idx').on(table.assigneeUserId),
   ],
 )
+
+/**
+ * 离线任务队列：电脑离线时手机把要发给某个会话的提示词排到控制面，
+ * 工作台上线后领取执行一次（requestId = 任务 id，供 DSH 幂等去重）。
+ */
+export const queuedTasks = pgTable(
+  'queued_tasks',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    workbenchId: text('workbench_id').notNull(),
+    sessionId: text('session_id').notNull(),
+    prompt: text('prompt').notNull(),
+    title: text('title').notNull().default(''),
+    status: text('status').notNull().default('queued'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    claimedAt: timestamp('claimed_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    error: text('error').notNull().default(''),
+  },
+  (table) => [
+    index('queued_tasks_workbench_status_idx').on(table.workbenchId, table.status),
+    index('queued_tasks_user_idx').on(table.userId),
+  ],
+)

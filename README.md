@@ -135,7 +135,7 @@ releases/
 ## 测试
 
 ```bash
-corepack pnpm test          # 45 个集成用例、13 个测试文件（内存 PGlite）
+corepack pnpm test          # 46 个集成用例、13 个测试文件（内存 PGlite）
 corepack pnpm typecheck
 corepack pnpm -C apps/control-plane smoke   # 需先启动 dev，真实 HTTP 全链路
 ```

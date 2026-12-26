@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
-import { and, eq } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
 import { z } from 'zod'
-import { memberships, orgs, users } from '../db/schema.js'
+import { auditLogs, memberships, orgs, users } from '../db/schema.js'
 import { errors } from '../errors.js'
 import { writeAudit } from '../audit.js'
 
@@ -26,6 +26,70 @@ async function membershipOf(app: Parameters<FastifyPluginAsyncZod>[0], orgId: st
 
 /** 组织成员管理第一版：所有者/管理员可以添加成员、改角色、移除成员。 */
 export const teamRoutes: FastifyPluginAsyncZod = async (app) => {
+  app.get(
+    '/orgs/:id/audit',
+    {
+      preHandler: [app.requireAuth],
+      schema: {
+        tags: ['team'],
+        summary: '组织审计日志（所有者/管理员）',
+        params: z.object({ id: z.string() }),
+        querystring: z.object({ limit: z.coerce.number().int().min(1).max(200).optional() }),
+        response: {
+          200: z.object({
+            entries: z.array(z.object({
+              id: z.string(),
+              actorId: z.string().nullable(),
+              actorUsername: z.string(),
+              actorDisplayName: z.string(),
+              action: z.string(),
+              targetType: z.string().nullable(),
+              targetId: z.string().nullable(),
+              meta: z.unknown(),
+              createdAt: z.string(),
+            })),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const userId = request.auth!.userId
+      const mine = await membershipOf(app, request.params.id, userId)
+      if (!mine) throw errors.notFound('组织不存在')
+      if (mine.role !== 'owner' && mine.role !== 'admin') throw errors.forbidden('只有所有者或管理员可以查看审计日志')
+      const rows = await app.db
+        .select({
+          id: auditLogs.id,
+          actorId: auditLogs.actorId,
+          action: auditLogs.action,
+          targetType: auditLogs.targetType,
+          targetId: auditLogs.targetId,
+          meta: auditLogs.meta,
+          createdAt: auditLogs.createdAt,
+          username: users.username,
+          displayName: users.displayName,
+        })
+        .from(auditLogs)
+        .leftJoin(users, eq(users.id, auditLogs.actorId))
+        .where(eq(auditLogs.orgId, request.params.id))
+        .orderBy(desc(auditLogs.createdAt))
+        .limit(request.query.limit ?? 50)
+      return {
+        entries: rows.map((row) => ({
+          id: row.id,
+          actorId: row.actorId,
+          actorUsername: row.username ?? '',
+          actorDisplayName: row.displayName ?? '',
+          action: row.action,
+          targetType: row.targetType,
+          targetId: row.targetId,
+          meta: row.meta,
+          createdAt: row.createdAt.toISOString(),
+        })),
+      }
+    },
+  )
+
   app.get(
     '/orgs/:id/members',
     {

@@ -166,4 +166,50 @@ describe('团队成员管理', () => {
       await built.close()
     }
   })
+
+  it('组织审计日志仅所有者/管理员可见，包含成员与项目动作', async () => {
+    const { built, app, register } = await setup()
+    try {
+      const owner = await register('audit-owner')
+      const member = await register('audit-member')
+      const orgId = owner.user.personalOrgId
+      await app.inject({
+        method: 'POST',
+        url: `/cp/v1/orgs/${orgId}/members`,
+        headers: { authorization: `Bearer ${owner.token}` },
+        payload: { username: 'audit-member', role: 'member' },
+      })
+      await app.inject({
+        method: 'POST',
+        url: '/cp/v1/projects',
+        headers: { authorization: `Bearer ${owner.token}` },
+        payload: { name: '审计项目' },
+      })
+      const ownerView = await app.inject({
+        method: 'GET',
+        url: `/cp/v1/orgs/${orgId}/audit`,
+        headers: { authorization: `Bearer ${owner.token}` },
+      })
+      expect(ownerView.statusCode).toBe(200)
+      const actions = ownerView.json().entries.map((entry: { action: string }) => entry.action)
+      expect(actions).toContain('org.member_add')
+      expect(actions).toContain('project.create')
+      expect(ownerView.json().entries[0].actorUsername).toBe('audit-owner')
+
+      const memberView = await app.inject({
+        method: 'GET',
+        url: `/cp/v1/orgs/${orgId}/audit`,
+        headers: { authorization: `Bearer ${member.token}` },
+      })
+      expect(memberView.statusCode).toBe(403)
+      const strangerView = await app.inject({
+        method: 'GET',
+        url: `/cp/v1/orgs/${orgId}/audit`,
+        headers: { authorization: `Bearer ${(await register('audit-stranger')).token}` },
+      })
+      expect(strangerView.statusCode).toBe(404)
+    } finally {
+      await built.close()
+    }
+  })
 })

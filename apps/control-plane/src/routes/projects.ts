@@ -54,7 +54,7 @@ async function shareOf(app: Parameters<FastifyPluginAsyncZod>[0], projectId: str
 }
 
 /** 计算用户对项目的权限：组织成员可查看/编辑，分享用户按 viewer/editor，组织所有者/管理员可管理。 */
-async function accessOf(app: Parameters<FastifyPluginAsyncZod>[0], project: typeof projects.$inferSelect, userId: string) {
+export async function projectAccessOf(app: Parameters<FastifyPluginAsyncZod>[0], project: typeof projects.$inferSelect, userId: string) {
   const membership = await membershipOf(app, project.ownerOrgId, userId)
   if (membership) {
     const manage = membership.role === 'owner' || membership.role === 'admin'
@@ -239,7 +239,7 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
       const rows = await app.db.select().from(projects).where(eq(projects.id, request.params.id)).limit(1)
       const project = rows[0]
       if (!project) throw errors.notFound('项目不存在')
-      const access = await accessOf(app, project, userId)
+      const access = await projectAccessOf(app, project, userId)
       if (!access) throw errors.notFound('项目不存在')
       const orgRows = await app.db.select().from(orgs).where(eq(orgs.id, project.ownerOrgId)).limit(1)
       const orgName = orgRows[0]?.name ?? ''
@@ -294,7 +294,7 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
       const rows = await app.db.select().from(projects).where(eq(projects.id, request.params.id)).limit(1)
       const project = rows[0]
       if (!project) throw errors.notFound('项目不存在')
-      const access = await accessOf(app, project, userId)
+      const access = await projectAccessOf(app, project, userId)
       if (!access) throw errors.notFound('项目不存在')
       if (!access.canEdit) throw errors.forbidden('没有修改这个项目的权限')
       const patch: Partial<typeof projects.$inferInsert> = {}
@@ -334,7 +334,7 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
       const rows = await app.db.select().from(projects).where(eq(projects.id, request.params.id)).limit(1)
       const project = rows[0]
       if (!project) throw errors.notFound('项目不存在')
-      const access = await accessOf(app, project, userId)
+      const access = await projectAccessOf(app, project, userId)
       if (!access) throw errors.notFound('项目不存在')
       if (!access.canManage) throw errors.forbidden('只有组织所有者或管理员可以归档项目')
       await app.db.update(projects).set({ archivedAt: new Date() }).where(eq(projects.id, project.id))
@@ -370,7 +370,7 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
       const rows = await app.db.select().from(projects).where(eq(projects.id, request.params.id)).limit(1)
       const project = rows[0]
       if (!project) throw errors.notFound('项目不存在')
-      const access = await accessOf(app, project, actorId)
+      const access = await projectAccessOf(app, project, actorId)
       if (!access) throw errors.notFound('项目不存在')
       if (!access.canShare) throw errors.forbidden('只有组织所有者或管理员可以分享项目')
       const targetRows = await app.db
@@ -436,7 +436,7 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
       const rows = await app.db.select().from(projects).where(eq(projects.id, request.params.id)).limit(1)
       const project = rows[0]
       if (!project) throw errors.notFound('项目不存在')
-      const access = await accessOf(app, project, actorId)
+      const access = await projectAccessOf(app, project, actorId)
       if (!access) throw errors.notFound('项目不存在')
       if (!access.canShare) throw errors.forbidden('只有组织所有者或管理员可以取消分享')
       const shareRows = await app.db

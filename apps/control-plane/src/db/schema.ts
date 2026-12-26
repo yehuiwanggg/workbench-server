@@ -262,3 +262,28 @@ export const pushDevices = pgTable(
   },
   (table) => [index('push_devices_user_idx').on(table.userId)],
 )
+
+/** 团队工作项：挂在团队项目下的任务/需求，可分配给组织成员并走提交/评审。 */
+export const workItems = pgTable(
+  'work_items',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull(),
+    ownerOrgId: text('owner_org_id').notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    status: text('status').notNull().default('todo'),
+    assigneeUserId: text('assignee_user_id'),
+    createdBy: text('created_by').notNull(),
+    reviewNote: text('review_note').notNull().default(''),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('work_items_project_idx').on(table.projectId),
+    index('work_items_assignee_idx').on(table.assigneeUserId),
+  ],
+)

@@ -25,6 +25,7 @@ import { taskRoutes } from './routes/tasks.js'
 import { teamRoutes } from './routes/team.js'
 import { projectRoutes } from './routes/projects.js'
 import { pushRoutes } from './routes/push.js'
+import { workItemRoutes } from './routes/work-items.js'
 import { PushDispatcher } from './push.js'
 import { WorkbenchRelay } from './relay.js'
 import './types.js'
@@ -194,6 +195,7 @@ export async function buildApp(options: {
   await app.register(teamRoutes, { prefix: '/cp/v1' })
   await app.register(projectRoutes, { prefix: '/cp/v1' })
   await app.register(pushRoutes, { prefix: '/cp/v1' })
+  await app.register(workItemRoutes, { prefix: '/cp/v1' })
 
   app.get('/openapi.json', async () => decorateOpenApi(app.swagger()))
 

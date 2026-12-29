@@ -1,5 +1,5 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
-import { and, asc, desc, eq, gt, lte } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, lte, isNull, isNotNull, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { pushDevices, queuedTasks, workbenches } from '../db/schema.js'
 import { errors } from '../errors.js'
@@ -25,14 +25,15 @@ const taskSchema = z.object({
 })
 
 function viewOf(row: typeof queuedTasks.$inferSelect, now = Date.now()) {
-  const expired = (row.status === 'queued' || row.status === 'claimed') && row.expiresAt.getTime() <= now
+  const expired = row.dispatchStartedAt === null && row.expiresAt.getTime() <= now && (row.status === 'queued'
+    || (row.status === 'claimed' && (row.claimedAt?.getTime() ?? 0) <= now - STALE_CLAIM_MS))
   return {
     id: row.id,
     workbenchId: row.workbenchId,
     sessionId: row.sessionId,
     prompt: row.prompt,
     title: row.title,
-    status: (expired ? 'expired' : row.status) as z.infer<typeof statusSchema>,
+    status: (expired ? 'expired' : row.status === 'queued' && row.dispatchStartedAt !== null ? 'claimed' : row.status) as z.infer<typeof statusSchema>,
     createdAt: row.createdAt.toISOString(),
     expiresAt: row.expiresAt.toISOString(),
     claimedAt: row.claimedAt?.toISOString() ?? null,
@@ -148,11 +149,11 @@ export const queuedTaskRoutes: FastifyPluginAsyncZod = async (app) => {
         .limit(1)
       const row = rows[0]
       if (!row) throw errors.notFound('离线任务不存在')
-      if (row.status !== 'queued') throw errors.conflict('queued_task_not_cancellable', '任务已被领取或已结束，不能取消')
+      if (row.status !== 'queued' || row.dispatchStartedAt !== null) throw errors.conflict('queued_task_not_cancellable', '任务已被领取或已结束，不能取消')
       const [updated] = await app.db
         .update(queuedTasks)
         .set({ status: 'cancelled', completedAt: new Date() })
-        .where(and(eq(queuedTasks.id, row.id), eq(queuedTasks.status, 'queued')))
+        .where(and(eq(queuedTasks.id, row.id), eq(queuedTasks.status, 'queued'), isNull(queuedTasks.dispatchStartedAt)))
         .returning()
       if (!updated) throw errors.conflict('queued_task_not_cancellable', '任务已被领取或已结束，不能取消')
       await writeAudit(app.db, {
@@ -199,6 +200,7 @@ export const queuedTaskRoutes: FastifyPluginAsyncZod = async (app) => {
             eq(queuedTasks.workbenchId, workbench.id),
             eq(queuedTasks.status, 'queued'),
             lte(queuedTasks.expiresAt, now),
+            isNull(queuedTasks.dispatchStartedAt),
           ))
         await tx
           .update(queuedTasks)
@@ -208,6 +210,7 @@ export const queuedTaskRoutes: FastifyPluginAsyncZod = async (app) => {
             eq(queuedTasks.status, 'claimed'),
             lte(queuedTasks.claimedAt, staleBefore),
             lte(queuedTasks.expiresAt, now),
+            isNull(queuedTasks.dispatchStartedAt),
           ))
         await tx
           .update(queuedTasks)
@@ -223,7 +226,7 @@ export const queuedTaskRoutes: FastifyPluginAsyncZod = async (app) => {
           .where(and(
             eq(queuedTasks.workbenchId, workbench.id),
             eq(queuedTasks.status, 'queued'),
-            gt(queuedTasks.expiresAt, now),
+            or(gt(queuedTasks.expiresAt, now), isNotNull(queuedTasks.dispatchStartedAt)),
           ))
           .orderBy(asc(queuedTasks.createdAt))
           .limit(1)
@@ -248,6 +251,28 @@ export const queuedTaskRoutes: FastifyPluginAsyncZod = async (app) => {
       }
     },
   )
+
+  /** Renew the claim while the exact DSH turn is queued, running or waiting. */
+  app.post('/workbenches/:id/queued-tasks/:taskId/renew', {
+    schema: {
+      tags: ['queued-tasks'],
+      summary: '工作台续约执行中的离线任务',
+      params: z.object({ id: z.string(), taskId: z.string() }),
+      response: { 200: z.object({ ok: z.boolean() }) },
+    },
+  }, async (request) => {
+    const secret = request.headers['x-workbench-secret']
+    const workbench = await assertWorkbenchSecret(app, request.params.id, Array.isArray(secret) ? secret[0] : secret)
+    const now = new Date()
+    const [updated] = await app.db.update(queuedTasks).set({
+      claimedAt: now,
+      dispatchStartedAt: sql`coalesce(${queuedTasks.dispatchStartedAt}, now())`,
+    })
+      .where(and(eq(queuedTasks.workbenchId, workbench.id), eq(queuedTasks.id, request.params.taskId),
+        eq(queuedTasks.status, 'claimed')))
+      .returning({ id: queuedTasks.id })
+    return { ok: Boolean(updated) }
+  })
 
   /** 工作台回传执行结果；重复回传幂等。 */
   app.post(

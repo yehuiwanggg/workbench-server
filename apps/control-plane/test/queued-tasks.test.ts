@@ -160,6 +160,21 @@ describe('离线任务队列', () => {
       })
       expect(reclaim.json().task.id).toBe(stale.id)
 
+      const renewed = await app.inject({
+        method: 'POST', url: `/cp/v1/workbenches/${workbench.id}/queued-tasks/${stale.id}/renew`,
+        headers: { 'x-workbench-secret': workbench.secret }, payload: {},
+      })
+      expect(renewed.json()).toEqual({ ok: true })
+      await app.db.update(queuedTasks).set({
+        claimedAt: new Date(Date.now() - 10 * 60_000),
+        expiresAt: new Date(Date.now() - 1000),
+      }).where(eq(queuedTasks.id, stale.id))
+      const resume = await app.inject({
+        method: 'POST', url: `/cp/v1/workbenches/${workbench.id}/queued-tasks/claim`,
+        headers: { 'x-workbench-secret': workbench.secret },
+      })
+      expect(resume.json().task.id).toBe(stale.id)
+
       const list = await app.inject({ method: 'GET', url: '/cp/v1/queued-tasks', headers: owner.auth })
       const statusById = Object.fromEntries(list.json().tasks.map((item: { id: string; status: string }) => [item.id, item.status]))
       expect(statusById[cancelMe.id]).toBe('cancelled')

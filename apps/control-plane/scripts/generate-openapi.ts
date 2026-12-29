@@ -8,7 +8,7 @@ import { buildApp } from '../src/app.js'
 import { decorateOpenApi } from '../src/openapi.js'
 import { loadConfig } from '../src/config.js'
 
-const config = loadConfig({ CP_ACCESS_SECRET: 'openapi-export-secret-openapi-export' } as NodeJS.ProcessEnv)
+const config = loadConfig({ CP_ACCESS_SECRET: 'openapi-export-secret-openapi-export', CP_DATA_DIR: '' } as NodeJS.ProcessEnv)
 const { app, close } = await buildApp({ config })
 const spec = decorateOpenApi(app.swagger())
 const outputDir = path.resolve(process.cwd(), '../../openapi')

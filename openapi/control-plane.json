@@ -5537,6 +5537,63 @@
         }
       }
     },
+    "/cp/v1/workbenches/{id}/queued-tasks/{taskId}/renew": {
+      "post": {
+        "summary": "工作台续约执行中的离线任务",
+        "tags": [
+          "queued-tasks"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "taskId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应（code/message/retryable/requestId/details）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/cp/v1/workbenches/{id}/queued-tasks/{taskId}/complete": {
       "post": {
         "summary": "工作台回传离线任务结果（工作台密钥认证）",

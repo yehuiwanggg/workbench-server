@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import { generateKeyPair, exportJWK } from 'jose'
 import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { eq, sql } from 'drizzle-orm'
+import { tasks } from '../src/db/schema.js'
 import { buildApp, type BuiltApp } from '../src/app.js'
 import { loadConfig } from '../src/config.js'
 
@@ -192,6 +195,45 @@ describe('tasks 事件流', () => {
       })
       expect(feed.json().tasks).toHaveLength(1)
       expect(feed.json().tasks[0]).toMatchObject({ taskId: 'session-1:200', state: 'running' })
+      await app.inject({
+        method: 'POST', url: `/cp/v1/workbenches/${workbench.id}/tasks/events`, headers,
+        payload: { events: [event('e3', { taskId: 'session-1', state: 'completed', createdAt: '2026-12-26T06:03:00.000Z' })] },
+      })
+      await app.inject({
+        method: 'POST', url: `/cp/v1/workbenches/${workbench.id}/tasks/events`, headers,
+        payload: { events: [event('e4', { taskId: 'session-1:100', state: 'running' }),
+          event('e5', { taskId: 'session-1', state: 'running' })] },
+      })
+      const current = await app.inject({ method: 'GET', url: '/cp/v1/tasks?cursor=0', headers: { authorization: `Bearer ${owner.token}` } })
+      expect(current.json().tasks).toHaveLength(1)
+      expect(current.json().tasks[0]).toMatchObject({ taskId: 'session-1', state: 'completed' })
+      expect(current.json().events).toHaveLength(5)
+    } finally {
+      await built.close()
+    }
+  })
+
+  it('保留无会话的独立任务，并从事件日志恢复历史迁移误删的快照', async () => {
+    const { built, app, register, registerWorkbench } = await setup()
+    try {
+      const owner = await register('task-owner-independent')
+      const workbench = await registerWorkbench(owner.token)
+      const response = await app.inject({
+        method: 'POST', url: `/cp/v1/workbenches/${workbench.id}/tasks/events`,
+        headers: { 'x-workbench-secret': workbench.secret },
+        payload: { events: [event('i1', { taskId: 'independent-1', sessionId: '' }),
+          event('i2', { taskId: 'independent-2', sessionId: '' })] },
+      })
+      expect(response.statusCode).toBe(200)
+      const cleanup = readFileSync(new URL('../drizzle/0010_cleanup_duplicate_tasks.sql', import.meta.url), 'utf8')
+      const recover = readFileSync(new URL('../drizzle/0011_restore_independent_tasks.sql', import.meta.url), 'utf8')
+      await app.db.execute(sql.raw(cleanup))
+      expect(await app.db.select().from(tasks)).toHaveLength(2)
+      await app.db.delete(tasks).where(eq(tasks.taskId, 'independent-1'))
+      await app.db.execute(sql.raw(recover))
+      await app.db.execute(sql.raw(cleanup))
+      await app.db.execute(sql.raw(recover))
+      expect(await app.db.select().from(tasks)).toHaveLength(2)
     } finally {
       await built.close()
     }

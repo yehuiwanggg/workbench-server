@@ -4,6 +4,7 @@
 DELETE FROM tasks a
 USING tasks b
 WHERE a.workbench_id = b.workbench_id
+  AND a.session_id <> ''
   AND a.session_id = b.session_id
   AND a.task_id <> b.task_id
   AND (a.updated_at < b.updated_at OR (a.updated_at = b.updated_at AND a.task_id < b.task_id));

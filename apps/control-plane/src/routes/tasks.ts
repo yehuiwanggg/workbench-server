@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
-import { and, desc, eq, gt, ne } from 'drizzle-orm'
+import { and, desc, eq, gt, ne, or } from 'drizzle-orm'
 import { z } from 'zod'
-import { pushDevices, tasks, taskEvents } from '../db/schema.js'
+import { pushDevices, tasks, taskEvents, workbenches } from '../db/schema.js'
 import { assertWorkbenchSecret } from '../workbench-auth.js'
 
 /** 任务状态与设计文档一致：等待回答/等待授权/暂停/失败/取消单独显示。 */
@@ -109,6 +109,8 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
       for (const event of events) {
         const createdAt = eventTimeOf(event.createdAt)
         await app.db.transaction(async (tx) => {
+          await tx.select({ id: workbenches.id }).from(workbenches)
+            .where(eq(workbenches.id, workbench.id)).for('update')
           const inserted = await tx
             .insert(taskEvents)
             .values({
@@ -133,13 +135,17 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
             return
           }
           const previousRows = await tx
-            .select({ state: tasks.state })
+            .select({ state: tasks.state, updatedAt: tasks.updatedAt })
             .from(tasks)
-            .where(and(eq(tasks.workbenchId, workbench.id), eq(tasks.taskId, event.taskId)))
+            .where(and(eq(tasks.workbenchId, workbench.id), event.sessionId
+              ? or(eq(tasks.taskId, event.taskId), eq(tasks.sessionId, event.sessionId))
+              : eq(tasks.taskId, event.taskId)))
+            .orderBy(desc(tasks.updatedAt))
             .limit(1)
           accepted += 1
-          if (!previousRows[0] || previousRows[0].state !== event.state) notifyEvents.push(event)
           cursor = Math.max(cursor, saved.seq)
+          if (previousRows[0] && previousRows[0].updatedAt > createdAt) return
+          if (!previousRows[0] || previousRows[0].state !== event.state) notifyEvents.push(event)
           const fields = {
             userId: workbench.userId,
             sessionId: event.sessionId ?? '',
@@ -175,7 +181,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
       if (app.push.configured && notifyEvents.length > 0) {
         const notifyStates = new Set(['waiting_input', 'waiting_approval', 'completed', 'failed'])
         const latest = new Map<string, (typeof notifyEvents)[number]>()
-        for (const event of notifyEvents) latest.set(event.taskId, event)
+        for (const event of notifyEvents) latest.set(event.sessionId || event.taskId, event)
         const devices = await app.db
           .select({ clientId: pushDevices.clientId })
           .from(pushDevices)
